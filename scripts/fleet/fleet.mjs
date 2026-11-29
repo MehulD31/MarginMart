@@ -51,5 +51,14 @@ export function alertsFor(v, now = new Date()) {
   return out
 }
 
-/** A new route point only when the vehicle reported a new position time. */
+/** A new route point only when the vehicle reported a new position time (or the first ever). */
 export const isNewPoint = (prevSeenAt, row) => !!row.seen_at && row.lat != null && row.lng != null && row.seen_at !== prevSeenAt
+
+/** Skip points when the vehicle hasn't moved more than 25 m (GPS noise while parked). */
+export function movedEnough(prev, row, minMetres = 25) {
+  if (!prev || prev.lat == null || prev.lng == null) return true
+  const R = 6371000, r = Math.PI / 180
+  const dLat = (row.lat - prev.lat) * r, dLng = (row.lng - prev.lng) * r
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(prev.lat * r) * Math.cos(row.lat * r) * Math.sin(dLng / 2) ** 2
+  return 2 * R * Math.asin(Math.sqrt(a)) >= minMetres
+}

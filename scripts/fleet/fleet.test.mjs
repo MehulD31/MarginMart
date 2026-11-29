@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { alertsFor, isNewPoint, isNight, nightKey, parseRvd } from './fleet.mjs'
+import { alertsFor, isNewPoint, isNight, movedEnough, nightKey, parseRvd } from './fleet.mjs'
 
 const rvd = { data: { battery: { soc: 73 }, distance: { odo: 245, today: 30.66, range: 150 }, location: { coordinate: { latitude: 21.2322, longitude: 81.4049 }, heading: 0 },
   lua: { location: 1795856312 }, speed: 0, imei: '866738083071272', meta: { registration_number: 'CG07DJ1091', vehicle_type: 'Turbo' },
@@ -27,6 +27,12 @@ describe('fleet', () => {
     expect(lowNight.map((a) => a.job)).toEqual(['fleet-low-battery', 'fleet-night-move'])
     expect(lowNight[0].key).toBe('1:2026-11-28')
     expect(lowNight[1].text).toContain('maps.google.com/?q=21,81')
+  })
+  it('movedEnough skips GPS noise (< 25 m) but keeps real moves', () => {
+    const base = { lat: 21.23223, lng: 81.40494 }
+    expect(movedEnough(null, base)).toBe(true)                                    // first point always kept
+    expect(movedEnough(base, { lat: 21.23224, lng: 81.40495 })).toBe(false)      // ~15 m: noise
+    expect(movedEnough(base, { lat: 21.23290, lng: 81.40600 })).toBe(true)       // ~110 m: real move
   })
   it('stores a point only for a new position time', () => {
     const row = { seen_at: '2026-11-28T10:00:00.000Z', lat: 1, lng: 2 }

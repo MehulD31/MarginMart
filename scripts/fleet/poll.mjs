@@ -3,7 +3,7 @@
 // start/stop/lock commands. Started every hour by pg_cron (/api/tick?mode=fleet -> .github/workflows/fleet.yml); runs ~57 minutes,
 // one reading a minute. Alerts (low battery, moving at night) go to the KD Telegram group once each (ops_log).
 import { db, env, tg } from '../scheme-bot/lib.mjs'
-import { alertsFor, isNewPoint, parseRvd } from './fleet.mjs'
+import { alertsFor, isNewPoint, movedEnough, parseRvd } from './fleet.mjs'
 
 const B = 'https://shepherd.eulermotors.com/api/'
 const H = { client: 'web', 'Content-Type': 'application/json', Origin: 'https://shepherd.eulermotors.com' }
@@ -51,6 +51,7 @@ async function main() {
   const end = Date.now() + RUN_MIN * 60000
   let list = [], listAt = 0, fails = 0
   const seen = new Map((await db('fleet_vehicle?select=imei,seen_at')).map((r) => [r.imei, r.seen_at]))
+  const lastPos = new Map((await db('fleet_point?select=imei,lat,lng&order=at.desc&limit=10')).map((r) => [r.imei, r]))
   const names = new Map()
   while (Date.now() < end) {
     const t0 = Date.now()
@@ -64,10 +65,11 @@ async function main() {
         const row = parseRvd(await get('v6/rvd', { imei: v.imei }), { imei: v.imei, euler_id: v.id, reg_no: v.v_reg_num, model: v.v_model })
         if (!row.imei) continue
         await db('fleet_vehicle?on_conflict=imei', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(row) })
-        if (isNewPoint(seen.get(row.imei), row)) {
+        if (isNewPoint(seen.get(row.imei), row) && movedEnough(lastPos.get(row.imei), row)) {
           await db('fleet_point?on_conflict=imei,at', { method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
             body: JSON.stringify({ imei: row.imei, at: row.seen_at, lat: row.lat, lng: row.lng, speed: row.speed, soc: row.soc }) })
           seen.set(row.imei, row.seen_at)
+          lastPos.set(row.imei, row)
         }
         const label = names.get(row.imei) ? `${names.get(row.imei)} (${row.reg_no})` : row.reg_no
         for (const a of alertsFor({ ...row, label })) await alertOnce(a.job, a.key, a.text)

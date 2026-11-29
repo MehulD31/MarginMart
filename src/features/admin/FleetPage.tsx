@@ -60,7 +60,14 @@ function FleetMap({ vehicles }: { vehicles: FleetVehicle[] }) {
     const pts: L.LatLngExpression[] = []
     vehicles.forEach((v, i) => {
       const color = COLORS[i % COLORS.length]
-      if (v.route.length > 1) L.polyline(v.route, { color, weight: 4, opacity: 0.7 }).addTo(g)
+      // Only draw the route when the truck actually moved (spread > 50 m); parked GPS noise stays as a dot.
+      if (v.route.length > 1) {
+        const lats = v.route.map((p) => p[0]), lngs = v.route.map((p) => p[1])
+        const R = 6371000, r = Math.PI / 180
+        const dLat = (Math.max(...lats) - Math.min(...lats)) * r * R
+        const dLng = (Math.max(...lngs) - Math.min(...lngs)) * r * R * Math.cos((lats[0] ?? 21) * r)
+        if (Math.sqrt(dLat ** 2 + dLng ** 2) > 50) L.polyline(v.route, { color, weight: 4, opacity: 0.7 }).addTo(g)
+      }
       if (v.lat == null || v.lng == null) return
       const name = v.vehicle ?? v.reg_no
       const icon = L.divIcon({ className: 'fleet-pin', iconSize: [0, 0],
