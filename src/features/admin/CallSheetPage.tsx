@@ -15,7 +15,6 @@ interface RouteInfo {
   id: string
   name: string
   visit_days: number[] | null
-  default_vehicle: string | null
 }
 
 interface SheetShop {
@@ -162,7 +161,7 @@ export default function CallSheetPage() {
 
   const routesQ = useQuery({
     queryKey: ['routes', 'call_sheet'],
-    queryFn: () => must<RouteInfo[]>(supabase.from('route').select('id, name, visit_days, default_vehicle').order('name')),
+    queryFn: () => must<RouteInfo[]>(supabase.from('route').select('id, name, visit_days').order('name')),
   })
 
   const shopsQ = useQuery({

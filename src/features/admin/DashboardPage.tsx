@@ -7,6 +7,7 @@ import { supabase } from '../../shared/api/supabase'
 import { must, usePacks, useVariants, useVehicles, type Shop } from '../../shared/api/db'
 import { useAuth } from '../../shared/api/auth'
 import { formatPaise } from '../../shared/money'
+import { casesNum } from '../../shared/cases'
 import { Empty, Skeleton } from '../../shared/ui/kit'
 import { Pager } from '../../shared/ui/Pager'
 import { usePaged } from '../../shared/ui/paging'
@@ -129,7 +130,7 @@ export default function DashboardPage() {
         <div className="grow">
           <p className="hero-kicker">{greet}</p>
           <h1>{day ? fmt(day, true) : t('loading.noPlans')}</h1>
-          {ins && <p className="hero-sub">{t('dash.heroSales', { v: formatPaise(Math.round(ins.kpi.today.value / 100) * 100), c: ins.kpi.today.cases, b: ins.kpi.today.bills })}</p>}
+          {ins && <p className="hero-sub">{t('dash.heroSales', { v: formatPaise(Math.round(ins.kpi.today.value / 100) * 100), c: casesNum(ins.kpi.today.cases), b: ins.kpi.today.bills })}</p>}
           {day && live.length > 0 && <p className="hero-sub">{t('dash.heroLine', { routes: dayPlans.map((p) => p.route.name).join(', ') })} · <strong>{leftLabel}</strong></p>}
         </div>
       </section>
@@ -165,7 +166,7 @@ export default function DashboardPage() {
       {(live.length > 0 || (ins?.kpi.all.bills ?? 0) > 0) && <>
         <div className="stats" data-testid="today-boxes">
           <Kpi icon={<Store size={18} />} tone="green" label={t('dash.orders')} value={`${orderedShops.size}`} sub={total ? t('dash.ofShopsSales', { n: total, s: boughtToday.size }) : t('dash.boughtTodaySub', { n: boughtToday.size, w: ins?.kpi.last7.shops ?? 0 })} />
-          <Kpi icon={<Package size={18} />} tone="blue" label={t('orders.cases')} value={`${cases}`} sub={t('dash.ordersBills', { o: live.length, b: ins?.kpi.today.bills ?? 0 })} />
+          <Kpi icon={<Package size={18} />} tone="blue" label={t('orders.cases')} value={casesNum(cases)} sub={t('dash.ordersBills', { o: live.length, b: ins?.kpi.today.bills ?? 0 })} />
           <Kpi icon={<IndianRupee size={18} />} tone="violet" label={t('dash.value')} value={formatPaise(value)} sub={cases ? t('dash.perCase', { v: formatPaise(Math.round(value / cases)) }) : '—'} />
           <Kpi icon={<Phone size={18} />} tone={missing.length ? 'amber' : 'green'} label={t('dash.notOrdered')} value={`${missing.length}`} sub={missing.length ? t('dash.callThem') : t('dash.allIn')} />
         </div>

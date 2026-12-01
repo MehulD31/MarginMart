@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Copy, MapPin, MessageCircle, Phone, Search, Sparkles, Store, TrendingUp, Users, Package } from 'lucide-react'
 import { formatPaise } from '../../shared/money'
+import { casesNum } from '../../shared/cases'
 import { useInsights } from './useInsights'
 import { type Alert, type Analysis, type ShopStat, type Segment } from '../../shared/insights.js'
 import { Alert as Note, Empty, Sheet, Skeleton } from '../../shared/ui/kit'
@@ -60,8 +61,8 @@ function Kpis({ a }: { a: Analysis }) {
   const k = a.kpi
   const vsY = k.yesterday.value ? Math.round(((k.today.value - k.yesterday.value) / k.yesterday.value) * 100) : null
   const cards = [
-    { label: t('ins.kpi.today'), value: rs(k.today.value), sub: t('ins.kpi.casesBills', { c: k.today.cases, b: k.today.bills }), delta: vsY, note: t('ins.kpi.vsYesterday') },
-    { label: t('ins.kpi.week'), value: rs(k.last7.value), sub: t('ins.kpi.casesBills', { c: k.last7.cases, b: k.last7.bills }), delta: k.prev7.value ? k.change7.value : null, note: t('ins.kpi.vsLastWeek') },
+    { label: t('ins.kpi.today'), value: rs(k.today.value), sub: t('ins.kpi.casesBills', { c: casesNum(k.today.cases), b: k.today.bills }), delta: vsY, note: t('ins.kpi.vsYesterday') },
+    { label: t('ins.kpi.week'), value: rs(k.last7.value), sub: t('ins.kpi.casesBills', { c: casesNum(k.last7.cases), b: k.last7.bills }), delta: k.prev7.value ? k.change7.value : null, note: t('ins.kpi.vsLastWeek') },
     ...(a.admin ? [{ label: t('ins.kpi.margin'), value: rs(k.last7.margin ?? 0), sub: k.last7.cases ? t('ins.kpi.perCase', { v: rs((k.last7.margin ?? 0) / k.last7.cases) }) : '—', delta: null, note: '' }] : []),
     { label: t('ins.kpi.shops'), value: String(k.last7.shops), sub: t('ins.kpi.ofShops', { n: a.totalShops }), delta: k.prev7.shops ? k.change7.shops : null, note: '' },
     { label: t('ins.kpi.avgBill'), value: rs(k.last7.avgBill || k.all.avgBill), sub: t('ins.kpi.allTime', { v: rs(k.all.value), b: k.all.bills }), delta: null, note: '' },
@@ -103,7 +104,7 @@ function Alerts({ a, onShop }: { a: Analysis; onShop: (name: string) => void }) 
         <li key={i} className={`ins-alert ins-${x.level}`} data-testid="ins-alert">
           <span className="grow">{text}</span>
           {x.kind === 'lateShop' && <button type="button" className="btn-sm" onClick={() => onShop(String(x.shop))}>{t('ins.open')}</button>}
-          {(x.kind === 'runOut' || x.kind === 'negative') && <Link to="/admin/purchases" className="button btn-sm">{t('ins.buy')}</Link>}
+          {a.admin && (x.kind === 'runOut' || x.kind === 'negative') && <Link to="/admin/purchases" className="button btn-sm">{t('ins.buy')}</Link>}
           {x.kind === 'dues' && <Link to="/admin/khata" className="button btn-sm">{t('nav.khata')}</Link>}
         </li>))}
       </ul>

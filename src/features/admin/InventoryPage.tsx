@@ -12,7 +12,7 @@ import { errorMessage } from '../../shared/ui/errors'
 import { Alert, Empty, PageHeader, Sheet, Skeleton, type Msg } from '../../shared/ui/kit'
 import { Pager } from '../../shared/ui/Pager'
 import { useRemembered } from '../../shared/ui/draft'
-import { qtyText } from '../../shared/cases'
+import { casesNum, qtyText } from '../../shared/cases'
 import { usePaged } from '../../shared/ui/paging'
 
 interface Move { id: number; qty: number; kind: string; reason: string | null; balance_after: number; at: string; cash_sale_id: string | null; route_day_plan_id: string | null }
@@ -165,7 +165,7 @@ export default function InventoryPage() {
 
   return (
     <section className="stack-lg">
-      <PageHeader title={t('inventory.title')} sub={t('inventory.sub', { cases, value: formatPaise(value), low })}
+      <PageHeader title={t('inventory.title')} sub={t('inventory.sub', { cases: casesNum(cases), value: formatPaise(value), low })}
         actions={<button type="button" onClick={() => void exportExcel()} disabled={exporting || !rows.length}><Download size={18} aria-hidden="true" />{exporting ? t('common.loading') : 'Export Excel'}</button>} />
       {!isAdmin && <Alert msg={{ kind: 'warn', text: t('catalog.readOnly') }} />}
       <div className="row" style={{ flexWrap: 'wrap' }}>
