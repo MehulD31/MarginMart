@@ -112,7 +112,7 @@ export default function AttendancePage() {
     ),
   })
 
-  const staff = staffQ.data ?? []
+  const staff = useMemo(() => staffQ.data ?? [], [staffQ.data])
   const staffById = useMemo(() => new Map(staff.map((s) => [s.id, s])), [staff])
   const dayByStaff = useMemo(() => new Map((dayAttQ.data ?? []).map((a) => [a.staff_id, a])), [dayAttQ.data])
 
