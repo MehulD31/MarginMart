@@ -1,0 +1,32 @@
+name: db-schema
+# Read-only: dump the live database SCHEMA (tables, functions, policies; no rows) so changes can be written against what is really live.
+# Started by hand / by an agent: gh workflow run db-schema.yml   then   gh run download <id> -n db-schema
+on: workflow_dispatch
+permissions: { contents: read }
+jobs:
+  dump:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Dump schema
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$PGPASSWORD" || { echo "SUPABASE_DB_PASSWORD secret missing"; exit 1; }
+          docker run --rm -e PGPASSWORD postgres:17 \
+            pg_dump -h aws-1-ap-northeast-1.pooler.supabase.com -p 5432 -U postgres.oaqdmffxgqjnpfdqejtf -d postgres \
+            --schema-only --no-owner --no-privileges --schema=public > schema.sql
+          test -s schema.sql
+          ls -lh schema.sql
+      - uses: actions/upload-artifact@v4
+        with: { name: db-schema, path: schema.sql, retention-days: 3, if-no-files-found: error }
+      - name: Tell the KD group if this failed
+        if: failure()
+        env:
+          KD_BOT_TOKEN: ${{ secrets.KD_BOT_TOKEN }}
+          KD_CHAT_ID: ${{ secrets.KD_CHAT_ID }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          curl -s -X POST "https://api.telegram.org/bot${KD_BOT_TOKEN}/sendMessage" --data-urlencode "chat_id=${KD_CHAT_ID}" \
+            --data-urlencode "text=⚠️ Database schema read fail hua. Details: ${URL}" > /dev/null
