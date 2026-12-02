@@ -1,6 +1,7 @@
 # Pepsi portal: what it offers, what we use, what to do (13 Nov 2026)
 
-Portal: oms.rjcorp.in (Varun Beverages distributor system). Our code: FORTIFIT NUTRITION PVT LTD, ship-to 198626, Raipur Depot (1042), channel Traditional Trade.
+Portal: oms.rjcorp.in (Varun Beverages distributor system). Login moved to K.D. Foods on 2 Dec 2026 (GitHub secrets `OMS_USER` / `OMS_PASS`).
+Old account until then: FORTIFIT NUTRITION PVT LTD, ship-to 198626, Raipur Depot (1042), channel Traditional Trade. Its orders and invoices stay in MarginMart.
 Everything below was read read-only (login, `get-*` calls, report data). Nothing was saved or submitted on the portal.
 Constraint: the portal allows **one session per user**. Each sync logs in, takes the session over (the person on the website is logged out), reads, and logs out.
 
