@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
@@ -53,7 +53,6 @@ export default function OrdersPage() {
   const [route, setRoute] = useState('')
   const orders = useOrdersFor(dayPlans.map((p) => p.id))
   const [open, setOpen] = useState<{ order?: AdminOrder; shop?: Shop; plan: Plan } | null>(null)
-  const [picking, setPicking] = useState(false)
   const [showCancelled, setShowCancelled] = useState(false)
   const [searchParams, setSearchParams] = useSearchParams()
   const prefillShopId = searchParams.get('shopId') ?? undefined
@@ -93,7 +92,7 @@ export default function OrdersPage() {
   return (
     <section className="stack-lg">
       <PageHeader title={t('orders.title')} sub={day ? t('orders.sub', { date: fmt(day, true), n: live.length, total: formatPaise(live.reduce((s, o) => s + linesTotal(o), 0)) }) : undefined}
-        actions={<button type="button" className="primary" disabled={!isAdmin && !dayPlans.length} onClick={() => (isAdmin ? setAdding(true) : setPicking(true))}><Plus size={18} aria-hidden="true" />{t('orders.new')}</button>} />
+        actions={<button type="button" className="primary" onClick={() => setAdding(true)}><Plus size={18} aria-hidden="true" />{t('orders.new')}</button>} />
       <Alert msg={msg} />
       {plans.isLoading ? <Skeleton rows={2} /> : <DateChips dates={dates} value={day} counts={countsByDate} onChange={(d) => { setDate(d); setRoute('') }} />}
       {dayPlans.length > 1 && (
@@ -133,13 +132,6 @@ export default function OrdersPage() {
         </div>
       )}
 
-      <Sheet open={picking} title={t('orders.pickShop')} onClose={() => setPicking(false)}>
-        {picking && <ShopPicker plans={dayPlans} onPick={(shop, plan) => {
-          setPicking(false)
-          const existing = (orders.data ?? []).find((o) => o.shop_id === shop.id && o.status === 'placed' && o.route_day_plan_id === plan.id)
-          setOpen({ order: existing, shop, plan })
-        }} />}
-      </Sheet>
       <Sheet open={!!moving} title={moving ? `${t('orders.move')}: ${moving.shop.name}` : ''} onClose={() => setMoving(null)}>
         {moving && <MoveOrder order={moving} initialDate={day} onDone={() => setMoving(null)} />}
       </Sheet>
@@ -158,38 +150,11 @@ export default function OrdersPage() {
   )
 }
 
-/** Only shops whose route delivers on the selected day can be picked. */
-function ShopPicker({ plans, onPick }: { plans: Plan[]; onPick: (s: Shop, p: Plan) => void }) {
-  const { t } = useTranslation()
-  const [q, setQ] = useState('')
-  const routeIds = plans.map((p) => p.route_id)
-  const shops = useQuery({
-    queryKey: ['shop', 'by-route', routeIds],
-    queryFn: () => must<Shop[]>(supabase.from('shop').select('*').in('route_id', routeIds).eq('active', true).order('stop_seq').order('name')),
-  })
-  const planFor = useMemo(() => new Map(plans.map((p) => [p.route_id, p])), [plans])
-  const list = (shops.data ?? []).filter((s) => !q || `${s.name} ${s.owner_name ?? ''} ${s.phone ?? ''}`.toLowerCase().includes(q.toLowerCase()))
-  return (
-    <div className="stack">
-      <input type="search" aria-label={t('shops.searchLabel')} placeholder={t('shops.searchLabel')} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
-      {shops.isLoading ? <Skeleton /> : list.length === 0 ? <p className="muted">{t('common.noMatches')}</p> : (
-        <ul className="plain-list more-list">{list.map((s) => {
-          const p = planFor.get(s.route_id)!
-          return (
-            <li key={s.id}><button type="button" className="btn-block" disabled={p.status !== 'planning'} onClick={() => onPick(s, p)}>
-              <span className="grow" style={{ textAlign: 'left' }}><span className="cell-title">{s.name}</span><span className="cell-sub" style={{ display: 'block' }}>{p.route.name} · #{s.stop_seq}{p.status !== 'planning' ? ` · ${t('orders.truckLoaded')}` : ''}</span></span>
-            </button></li>)
-        })}</ul>
-      )}
-    </div>
-  )
-}
-
 type ShopWithRoute = Shop & { route: { name: string } }
 type PlanRow = Plan & { vehicle: { name: string } | null }
 
 /**
- * Admin: any shop, any day in the next two weeks, on any truck going that day.
+ * Admin and manager (owner, 2 Dec 2026): any shop, any day in the next two weeks, on any truck going that day.
  * The trip can be the shop's own route (added for that day if it doesn't usually run) or another
  * route's trip, so one truck can carry extra shops. The vehicle chosen here is pre-set for Loading.
  */
