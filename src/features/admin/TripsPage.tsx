@@ -321,7 +321,9 @@ function LoadStep({ d, onDone }: { d: TripDetail; onDone: (m: Msg) => void }) {
   const canTopUp = started && (d.plan.status === 'loaded' || d.plan.status === 'out')
   const [topUp, setTopUp] = useState(false)
   const hasLoad = isLoaded || canTopUp
-  const soldMin = (i: TripDetail['items'][number]) => (topUp ? Math.ceil(i.billed) + i.delivered + Math.ceil(i.returned) : 0)
+  // exact, pieces included: the load can be cases with loose pieces (owner, 2 Dec 2026)
+  const soldMin = (i: TripDetail['items'][number]) => (topUp ? round6(i.billed + i.delivered + i.returned) : 0)
+  const words = { case: t('qty.case'), cases: t('qty.cases'), pcs: t('qty.pcs') }
   // What the godown can give: its stock, plus what is on the truck now when the load is being changed.
   // Leftover still on this truck from its last trip: the loader confirms the count before loading.
   const carryItems = hasLoad ? [] : d.items.filter((i) => (i.carry ?? 0) > 0)
@@ -347,7 +349,7 @@ function LoadStep({ d, onDone }: { d: TripDetail; onDone: (m: Msg) => void }) {
   const revert = useRevert()
 
   const brands = useMemo(() => [...new Set(d.items.map((i) => i.brand).filter(Boolean) as string[])].sort(), [d.items])
-  const total = Object.values(qty).reduce((a, n) => a + n, 0)
+  const total = round6(Object.values(qty).reduce((a, n) => a + n, 0))
   const capacity = d.plan.capacity ?? 0
   const pct = capacity ? Math.min(100, Math.round((total / capacity) * 100)) : 0
   const ql = q.trim().toLowerCase()
@@ -363,14 +365,14 @@ function LoadStep({ d, onDone }: { d: TripDetail; onDone: (m: Msg) => void }) {
       if (topUp) {
         await must(supabase.rpc('trip_load_change', { p_plan: d.plan.id, p_lines: Object.entries(qty).filter(([, n]) => n > 0).map(([variant_id, n]) => ({ variant_id, qty: n })) }))
         refreshTrips(qc); setTopUp(false)
-        onDone({ kind: 'success', text: t('trip.load.topUpDone', { v: d.plan.vehicle, n: total }) })
+        onDone({ kind: 'success', text: t('trip.load.topUpDone', { v: d.plan.vehicle, n: casesNum(total) }) })
         return
       }
       await must(supabase.rpc('trip_load', { p_plan: d.plan.id, p_driver: driver || null,
         p_lines: Object.entries(qty).filter(([, n]) => n > 0).map(([variant_id, n]) => ({ variant_id, qty: n })),
         p_carry: carryItems.length ? carryItems.map((i) => ({ variant_id: i.variant_id, qty: onTruck(i) })) : null }))
       refreshTrips(qc); qtyDraft.clear(); driverDraft.clear()
-      onDone({ kind: 'success', text: t('trip.load.done', { v: d.plan.vehicle, n: total }) })
+      onDone({ kind: 'success', text: t('trip.load.done', { v: d.plan.vehicle, n: casesNum(total) }) })
     } catch (e) { setMsg({ kind: 'error', text: errorMessage(t, e) }) } finally { setBusy(false) }
   }
 
@@ -378,10 +380,10 @@ function LoadStep({ d, onDone }: { d: TripDetail; onDone: (m: Msg) => void }) {
     const items = d.items.filter((i) => i.loaded > 0)
     return (
       <div className="stack-lg trip-printable">
-        <Alert msg={{ kind: 'success', text: t('trip.load.loadedNote', { v: d.plan.vehicle, n: sumBy(items, (i) => i.loaded) }) }} />
+        <Alert msg={{ kind: 'success', text: t('trip.load.loadedNote', { v: d.plan.vehicle, n: casesNum(sumBy(items, (i) => i.loaded)) }) }} />
         {canTopUp && <div className="no-print"><button type="button" className="primary" data-testid="top-up" onClick={() => { qtyDraft.discard(startQty()); setTopUp(true) }}><PackageCheck size={18} aria-hidden="true" />{t('trip.load.topUp')}</button></div>}
         <div className="card card-flush"><ul className="plain-list trip-list">{items.map((i) => (
-          <li key={i.variant_id}><span className="grow">{i.label}</span><strong className="num">{i.loaded}</strong></li>))}</ul></div>
+          <li key={i.variant_id}><span className="grow">{i.label}</span><strong className="num">{qtyText(i.loaded, i.units ?? 1, words)}</strong></li>))}</ul></div>
         <Alert msg={msg} />
         {started && <p className="cell-sub">{t(canTopUp ? 'trip.load.topUpHint' : 'trip.load.lockedHint')}</p>}
         <div className="row no-print" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -395,9 +397,9 @@ function LoadStep({ d, onDone }: { d: TripDetail; onDone: (m: Msg) => void }) {
         <div className="print-sheet" aria-hidden="true">
           <p style={{ margin: 0, fontWeight: 700 }}>{t('app.name')} · 9630012636</p>
           <h1>{d.plan.vehicle} · {d.plan.date} · {d.plan.route}</h1>
-          <p>{t('loading.driver')}: {d.plan.driver ?? '—'} · {t('loading.onTruck')}: {sumBy(items, (i) => i.loaded)}</p>
+          <p>{t('loading.driver')}: {d.plan.driver ?? '—'} · {t('loading.onTruck')}: {casesNum(sumBy(items, (i) => i.loaded))}</p>
           <table><thead><tr><th>{t('loading.item')}</th><th>{t('loading.total')}</th><th>✓</th></tr></thead>
-            <tbody>{items.map((i) => <tr key={i.variant_id}><td>{i.label}</td><td><b>{i.loaded}</b></td><td></td></tr>)}</tbody></table>
+            <tbody>{items.map((i) => <tr key={i.variant_id}><td>{i.label}</td><td><b>{qtyText(i.loaded, i.units ?? 1, words)}</b></td><td></td></tr>)}</tbody></table>
           {d.orders.length > 0 && <>
             <h2>{t('loading.stopsTitle')}</h2>
             <table><thead><tr><th>{t('shops.name')}</th><th>{t('loading.items')}</th><th>{t('shop.total')}</th></tr></thead>
@@ -456,14 +458,24 @@ function LoadStep({ d, onDone }: { d: TripDetail; onDone: (m: Msg) => void }) {
         <ul className="plain-list trip-list">
           {rows.map((i) => {
             const n = qty[i.variant_id] ?? 0, max = cap(i)
+            const u = i.units ?? 1, sp = splitQty(n, u), whole = Math.floor(max + 1e-9)
+            // cases with loose pieces (owner, 2 Dec 2026), like "came back" at unloading; never above what the godown has, never below what is sold
+            const setN = (q: number) => setQty((s) => ({ ...s, [i.variant_id]: round6(Math.max(Math.min(max, Math.max(0, q)), soldMin(i))) }))
             return (
               <li key={i.variant_id} className={max === 0 && n === 0 ? 'dim' : ''} data-testid="load-row">
                 <div className="grow">
                   <div className="cell-title">{i.label}</div>
-                  <div className="cell-sub num">{onTruck(i) > 0 ? t('trip.carry.rowSub', { t: onTruck(i), g: i.godown }) : t('trip.load.godown', { n: max })}{i.ordered > 0 && <> · <span className={i.ordered > n ? 'text-warn' : 'text-ok'}>{t('trip.load.ordered', { n: i.ordered })}</span></>}{soldMin(i) > 0 && <> · {t('trip.load.soldMin', { n: soldMin(i) })}</>}</div>
+                  <div className="cell-sub num">{onTruck(i) > 0 ? t('trip.carry.rowSub', { t: onTruck(i), g: qtyText(i.godown, u, words) }) : t('trip.load.godown', { n: qtyText(max, u, words) })}{i.ordered > 0 && <> · <span className={i.ordered > n ? 'text-warn' : 'text-ok'}>{t('trip.load.ordered', { n: i.ordered })}</span></>}{soldMin(i) > 0 && <> · {t('trip.load.soldMin', { n: soldMin(i) })}</>}</div>
                 </div>
                 {max === 0 && n === 0 ? <span className="badge">{t('trip.load.noStock')}</span>
-                  : <Stepper value={n} max={max} label={i.label} onChange={(v) => setQty((s) => ({ ...s, [i.variant_id]: Math.max(clamp(v, max), soldMin(i)) }))} />}
+                  : <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    <Stepper value={sp.c} max={whole} label={i.label} onChange={(v) => setN(joinQty(clamp(v, whole), sp.p, u))} />
+                    {u > 1 && max > 0 && (
+                      <label className="field" style={{ gap: 2 }} data-testid="load-pcs"><span className="cell-sub">{t('sales.form.pcs', { n: u })}</span>
+                        <input type="number" inputMode="numeric" min={0} max={u - 1} step={1} style={{ width: 84 }} value={sp.p || ''} placeholder="0"
+                          aria-label={`${t('qty.pcs')}: ${i.label}`}
+                          onChange={(e) => setN(joinQty(sp.c, Math.max(0, Math.min(u - 1, Math.floor(Number(e.target.value) || 0))), u))} /></label>)}
+                  </div>}
               </li>)
           })}
           {!rows.length && <li className="muted">{t('common.noMatches')}</li>}
@@ -472,9 +484,9 @@ function LoadStep({ d, onDone }: { d: TripDetail; onDone: (m: Msg) => void }) {
       <Alert msg={msg} />
       <div className="trip-bar" data-testid="load-bar">
         <div className="grow">
-          <strong className="num">{t('trip.load.cases', { n: total })}{capacity ? <small> / {capacity}</small> : null}</strong>
+          <strong className="num">{t('trip.load.cases', { n: casesNum(total) })}{capacity ? <small> / {capacity}</small> : null}</strong>
           {capacity > 0 && <div className={`bar${total > capacity ? ' bar-over' : ''}`} role="progressbar" aria-label={t('trip.load.space')} aria-valuenow={total} aria-valuemin={0} aria-valuemax={capacity}><i style={{ width: `${pct}%` }} /></div>}
-          {total > capacity && capacity > 0 && <span className="cell-sub">{t('trip.load.over', { n: total - capacity })}</span>}
+          {total > capacity && capacity > 0 && <span className="cell-sub">{t('trip.load.over', { n: casesNum(total - capacity) })}</span>}
         </div>
         {(isLoaded || topUp) && <button type="button" onClick={() => { setEditing(false); setTopUp(false) }}>{t('common.cancel')}</button>}
         {carryItems.length > 0 && !carryChecked && <span className="cell-sub text-warn">{t('trip.carry.checkFirst')}</span>}
