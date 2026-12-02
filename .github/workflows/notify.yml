@@ -1,0 +1,23 @@
+name: notify
+# Send one short text to the KD Telegram group (an agent's "done, here is what changed" report).
+#   gh workflow run notify.yml -f text="..."
+on:
+  workflow_dispatch:
+    inputs:
+      text: { description: "message text (max 900 chars)", required: true }
+permissions: { contents: read }
+jobs:
+  send:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Send
+        env:
+          KD_BOT_TOKEN: ${{ secrets.KD_BOT_TOKEN }}
+          KD_CHAT_ID: ${{ secrets.KD_CHAT_ID }}
+          TEXT: ${{ github.event.inputs.text }}
+        run: |
+          set -euo pipefail
+          r=$(curl -s -X POST "https://api.telegram.org/bot${KD_BOT_TOKEN}/sendMessage" --data-urlencode "chat_id=${KD_CHAT_ID}" --data-urlencode "text=${TEXT:0:900}")
+          echo "$r" | grep -q '"ok":true' || { echo "Telegram did not accept the message"; exit 1; }
+          echo "sent"
