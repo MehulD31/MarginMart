@@ -5,6 +5,7 @@ import { BarChart3 } from 'lucide-react'
 import { supabase } from '../../shared/api/supabase'
 import { must } from '../../shared/api/db'
 import { formatPaise } from '../../shared/money'
+import { casesNum } from '../../shared/cases'
 import { fixedTotal } from '../../shared/margin'
 import { Empty, PageHeader, Skeleton } from '../../shared/ui/kit'
 import { useMargin } from './marginData'
@@ -28,6 +29,9 @@ export default function ProductsPage() {
   const { t } = useTranslation()
   const [days, setDays] = useState(30)
   const [sort, setSort] = useState<Sort>('earned')
+  // owner, 2 Dec 2026: "a clear tab where I can see my buy rate and average selling rate". The simple rate list comes first;
+  // the detailed cards (price line, daily trend, what-if) are one tap away.
+  const [view, setView] = useState<'list' | 'cards'>('list')
   const mg = useMargin()
   const sales = useQuery({ queryKey: ['product_sales', days], queryFn: () => must<Sale[]>(supabase.rpc('product_sales', { p_days: days })) })
 
@@ -77,10 +81,15 @@ export default function ProductsPage() {
         </div>
       </div>
 
+      <div className="segmented" role="tablist" aria-label={t('prod.view.label')}>
+        {(['list', 'cards'] as const).map((v) => <button key={v} type="button" role="tab" className="btn-sm" aria-selected={view === v} onClick={() => setView(v)}>{t(`prod.view.${v}`)}</button>)}
+      </div>
+
+      {view === 'list' ? <RateList list={data.list} avgEarn={data.avgEarn} cases={data.cases} days={days} /> : <>
       <CoverCard earned={data.earned} fixed={data.fixed} active={data.active} avgEarn={data.avgEarn} days={days} />
 
       <div className="stats">
-        <div className="stat"><div className="label">{t('prod.kCasesL')}</div><div className="value num">{data.cases}</div><div className="cell-sub">{t('prod.kDays', { n: days })}</div></div>
+        <div className="stat"><div className="label">{t('prod.kCasesL')}</div><div className="value num">{casesNum(data.cases)}</div><div className="cell-sub">{t('prod.kDays', { n: days })}</div></div>
         <div className="stat"><div className="label">{t('prod.kAvg')}</div><div className="value num">{r(data.avgEarn)}</div><div className="cell-sub">{t('prod.kAvgSub')}</div></div>
         <div className="stat"><div className="label">{t('prod.kTop')}</div><div className="value num">{data.topN}</div><div className="cell-sub">{t('prod.kTopSub')}</div></div>
         <div className="stat"><div className="label">{t('prod.kLoss')}</div><div className="value num" style={data.losing ? { color: 'var(--danger, #dc2626)' } : undefined}>{data.losing}</div><div className="cell-sub">{t('prod.kLossSub')}</div></div>
@@ -91,8 +100,45 @@ export default function ProductsPage() {
       {!data.list.length ? <Empty icon={<BarChart3 size={24} />} title={t('prod.none')} /> : (
         <div className="prod-grid">{data.list.map((x) => <ProductCard key={x.p.id} x={x} days={days} avgEarn={data.avgEarn} />)}</div>
       )}
+      </>}
     </section>
   )
+}
+
+/** One row per product: buy rate, average selling rate from real sales, earning per case, Pepsi's rate. Phone first. */
+function RateList({ list, avgEarn, cases, days }: { list: Row[]; avgEarn: number; cases: number; days: number }) {
+  const { t } = useTranslation()
+  const [q, setQ] = useState('')
+  const ql = q.trim().toLowerCase()
+  const rows = list.filter((x) => !ql || x.p.name_en.toLowerCase().includes(ql))
+  const earned = list.reduce((a, x) => a + x.earned, 0)
+  const tone = (x: Row) => (x.earn == null ? undefined : x.earn < 0 ? 'rate-bad' : x.earn < avgEarn ? 'rate-low' : 'rate-ok')
+  return (
+    <div className="stack">
+      <div className="rate-summary card">
+        <div><span>{t('prod.kCasesL')}</span><b className="num">{casesNum(cases)}</b></div>
+        <div><span>{t('prod.kAvg')}</span><b className="num">{r(avgEarn)}</b></div>
+        <div><span>{t('prod.earned', { n: days })}</span><b className="num">{r(earned)}</b></div>
+      </div>
+      <input type="search" aria-label={t('prod.search')} placeholder={t('prod.search')} value={q} onChange={(e) => setQ(e.target.value)} />
+      <p className="cell-sub" style={{ margin: 0 }}>{t('prod.listHint')}</p>
+      {!rows.length ? <p className="muted">{t('common.noMatches')}</p> : (
+        <ul className="plain-list rate-list" data-testid="rate-list">{rows.map((x) => (
+          <li key={x.p.id} className={`card rate-row ${tone(x) ?? ''}`} data-testid="rate-row">
+            <div className="row-between" style={{ alignItems: 'baseline', gap: 8 }}>
+              <strong className="rate-name">{x.p.name_en}</strong>
+              <span className="cell-sub num">{x.cases ? t('prod.col.sold', { n: casesNum(x.cases) }) : t('prod.notSold', { d: days })}</span>
+            </div>
+            <div className="rate-nums">
+              <div><span>{t('prod.col.buy')}</span><b className="num">{x.buy != null ? r(x.buy) : '—'}</b>
+                {moved(x) ? <small className="cell-sub" style={{ color: moved(x)! > 0 ? '#dc2626' : '#16a34a' }}>{t('prod.lastBuy', { v: r(x.lastBuy!) })}</small> : null}</div>
+              <div><span>{t('prod.col.sell')}</span><b className="num rate-sell">{x.avgSell != null ? r(x.avgSell) : '—'}</b></div>
+              <div><span>{t('prod.col.earn')}</span><b className="num rate-earn">{x.earn != null ? r(x.earn) : '—'}</b></div>
+            </div>
+            {x.trade != null && <div className="cell-sub">{t('prod.col.trade', { v: r(x.trade) })}{x.cases ? ` · ${t('prod.col.earned', { v: r(x.earned) })}` : ''}</div>}
+          </li>))}</ul>
+      )}
+    </div>)
 }
 
 /** All products together vs the fixed costs (salaries etc.) for the same days. */

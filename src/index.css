@@ -1096,3 +1096,22 @@ dialog::backdrop { background: rgb(15 23 42 / 0.45); backdrop-filter: blur(3px);
 .ask-row textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 479px) { .ask-hide-sm { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
 @media (prefers-reduced-motion: reduce) { .ask-dots i { animation: none; opacity: .7; } }
+
+/* Buy & sell rates: simple list (owner, 2 Dec 2026), phone first */
+.rate-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px; }
+.rate-summary > div, .rate-nums > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rate-summary span, .rate-nums span { font-size: 12px; color: var(--muted, #64748b); }
+.rate-summary b { font-size: 18px; }
+.rate-list { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 900px) { .rate-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.rate-row { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-left: 4px solid var(--line, #e2e8f0); }
+.rate-row.rate-ok { border-left-color: #22c55e; }
+.rate-row.rate-low { border-left-color: #f59e0b; }
+.rate-row.rate-bad { border-left-color: #dc2626; }
+.rate-name { font-size: 16px; min-width: 0; overflow-wrap: anywhere; }
+.rate-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.rate-nums > div { padding: 8px; border-radius: 10px; background: var(--line-2, #f1f5f9); }
+.rate-nums b { font-size: 17px; }
+.rate-sell { color: #16a34a; }
+.rate-bad .rate-earn { color: #dc2626; }
+.rate-low .rate-earn { color: #b45309; }

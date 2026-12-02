@@ -68,6 +68,8 @@ export default function AdminApp() {
     { to: 'dashboard', label: t('nav.dashboard'), icon: LayoutDashboard },
     ...(profile?.role === 'admin' || profile?.role === 'manager' ? [{ to: 'ask', label: t('nav.ask'), icon: Bot }] : []),
     { to: 'orders', label: t('nav.orders'), icon: ClipboardList },
+    // admin only, first under "More" on the phone (owner, 2 Dec 2026: "a clear tab for my buy rate and average selling rate")
+    ...(profile?.role === 'admin' ? [{ to: 'products', label: t('nav.products'), icon: BarChart3 }] : []),
     { to: 'call-sheet', label: t('nav.callSheet'), icon: PhoneCall },
     { to: 'attendance', label: t('nav.attendance'), icon: ClipboardCheck },
     { to: 'loading', label: t('nav.loading'), icon: Truck },
@@ -78,7 +80,7 @@ export default function AdminApp() {
     { to: 'buying', label: t('nav.buying'), icon: TrendingUp },
     ...(profile?.role === 'admin' || profile?.role === 'manager' ? [{ to: 'money', label: t('nav.money'), icon: Wallet, badge: moneyLate }] : []),
     ...(profile?.role === 'admin' ? [{ to: 'kharcha', label: t('nav.kharcha'), icon: Coins }] : []),
-    ...(profile?.role === 'admin' ? [{ to: 'report', label: t('nav.salesReport'), icon: FileText }, { to: 'products', label: t('nav.products'), icon: BarChart3 }] : []),
+    ...(profile?.role === 'admin' ? [{ to: 'report', label: t('nav.salesReport'), icon: FileText }] : []),
     { to: 'closing', label: t('nav.closing'), icon: ClipboardCheck, badge: attention },
   ]
   // Manager (owner, 13 Nov 2026): runs the day, never sees buy prices, purchases, pricing, logins or the change history.

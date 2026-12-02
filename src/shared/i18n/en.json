@@ -80,7 +80,7 @@
     "money": "Money in hand",
     "kharcha": "Kharcha",
     "attendance": "Attendance",
-    "products": "Products",
+    "products": "Buy & sell rates",
     "pepsi": "Pepsi portal",
     "salesReport": "Sales report",
     "buying": "Who buys what",
@@ -1669,7 +1669,11 @@
     }
   },
   "prod": {
-    "title": "Products",
+    "title": "Buy & sell rates",
+    "view": { "label": "View", "list": "Rate list", "cards": "Details" },
+    "search": "Search item",
+    "listHint": "Buy rate = what the sold cases cost. Avg sell = what shops really paid, after discount. Earns = sell − buy − delivery cost.",
+    "col": { "buy": "Buy rate", "sell": "Avg sell", "earn": "Earns / case", "sold": "{{n}} cases sold", "trade": "Pepsi rate {{v}}", "earned": "earned {{v}}" },
     "sub": "What each product earns after buying and delivery, and how all of them together cover salaries and other fixed costs.",
     "period": "Period",
     "days": "{{n}} days",
