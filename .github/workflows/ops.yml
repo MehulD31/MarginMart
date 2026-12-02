@@ -61,8 +61,12 @@ jobs:
           META_USER_TOKEN: ${{ secrets.META_USER_TOKEN }}
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
-          OMS_USER: ${{ secrets.OMS_USER }}
-          OMS_PASS: ${{ secrets.OMS_PASS }}
+          # Pepsi portal (2 Dec 2026): K.D. Foods is the main account; the old Fortifit account (secrets OMS_USER/OMS_PASS) is read only
+          # for its last orders and invoices. Remove the two OMS_OLD_ lines once its orders are all invoiced.
+          OMS_USER: ${{ secrets.OMS_KD_USER }}
+          OMS_PASS: ${{ secrets.OMS_KD_PASS }}
+          OMS_OLD_USER: ${{ secrets.OMS_USER }}
+          OMS_OLD_PASS: ${{ secrets.OMS_PASS }}
           SITE_URL: ${{ vars.SITE_URL }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ops/ops.mjs

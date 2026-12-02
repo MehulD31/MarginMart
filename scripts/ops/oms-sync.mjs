@@ -1,7 +1,7 @@
 // Pepsi portal -> MarginMart sync (owner, 13 Nov 2026). READ-ONLY on the portal. Runs as MODE=oms and at the start of the
 // morning report. Writes oms_sku / oms_price_change / oms_map / oms_state, then tells Telegram what changed:
 // price changes on items we stock, a new order / invoice on the portal, and a failure (never silent).
-import { OmsBusy, omsSession, omsSnapshot, omsItems, matchSku, priceChanges, orderEvents, omsReport, orderRows, invoiceLines, withGst, orderLines, specialNews, orderChangeNews, targetRows, targetNews, unbookedInvoices } from './oms.mjs'
+import { OmsBusy, omsLogin, omsSession, omsSnapshot, omsItems, matchSku, priceChanges, orderEvents, omsReport, orderRows, invoiceLines, withGst, orderLines, specialNews, orderChangeNews, targetRows, targetNews, unbookedInvoices } from './oms.mjs'
 import { item } from './format.mjs'
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -10,6 +10,7 @@ const rs = (p) => '₹' + Math.round(Number(p ?? 0) / 100).toLocaleString('en-IN
 export async function syncOms({ db, say, env, quick = false }) {
   const user = env('OMS_USER', false), pass = env('OMS_PASS', false)
   if (!user || !pass) { console.log('OMS_USER/OMS_PASS not set; skipping portal sync'); return null }
+  const oldUser = env('OMS_OLD_USER', false), oldPass = env('OMS_OLD_PASS', false)
   const [state] = await db('oms_state?id=eq.1&select=*')
   let s
   try {
@@ -53,9 +54,22 @@ export async function syncOms({ db, say, env, quick = false }) {
     // 3b. reports: Pepsi orders and invoice lines for the last 60 days
     const to = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
     const from = new Date(Date.now() - 60 * 864e5).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
-    const [e2e, summary] = await Promise.all([
-      omsReport(s, 'end_to_end_report', from, to, { ship_to_party: '', sales_office: '', sku_description: '', created_by_oms: '' }),
-      omsReport(s, 'order_summary_report', from, to).catch(() => [])])
+    const readReports = (sess) => Promise.all([
+      omsReport(sess, 'end_to_end_report', from, to, { ship_to_party: '', sales_office: '', sku_description: '', created_by_oms: '' }),
+      omsReport(sess, 'order_summary_report', from, to).catch(() => [])])
+    const [e2eMain, summaryMain] = await readReports(s)
+    // Old account (owner, 2 Dec 2026: the dealership moved from Fortifit to K.D. Foods). Its last orders are still being invoiced, so its
+    // orders and invoices keep coming in until its report is empty. Polite login only: never logs anyone out; skipped when busy.
+    let e2e = e2eMain, summary = summaryMain
+    if (oldUser && oldPass) {
+      let o = null
+      try {
+        o = await omsLogin(oldUser, oldPass, false)
+        const [e2, su] = await readReports(o)
+        e2e = [...e2eMain, ...e2]; summary = [...summaryMain, ...su]
+        console.log(`old portal account: ${e2.length} report rows`)
+      } catch (e) { console.log('old portal account skipped:', e.message) } finally { if (o) await o.logout() }
+    }
     const oldInv = await db('oms_invoice_line?select=invoice_no,sku_code,incl_gst_paise')
     const ords = orderRows(e2e, summary), lines = withGst(invoiceLines(e2e), items, new Map(oldInv.filter((l) => l.incl_gst_paise != null).map((l) => [`${l.invoice_no}|${l.sku_code}`, Number(l.incl_gst_paise)]))), olines = orderLines(e2e)
     const oldOrders = new Map((await db('oms_order?select=order_no,status,corrected,invoiced,asked,deleted')).map((o) => [o.order_no, o]))
@@ -116,7 +130,7 @@ export async function syncOms({ db, say, env, quick = false }) {
     if (e instanceof OmsBusy) { console.log('oms sync skipped:', e.message); return null }   // somebody is on the portal: not a failure, nothing logged out, try again later
     await db('oms_state?id=eq.1', { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ ok: false, error: String(e.message).slice(0, 300) }) }).catch(() => {})
     // alert on the first failure only; the watchdog keeps reminding if the data goes stale (> 26 h)
-    if (state?.ok !== false) await say(`⚠️ Pepsi portal sync fail: ${String(e.message).slice(0, 200)}\n(Password badla ho to GitHub secret OMS_PASS update karo.)`).catch(() => {})
+    if (state?.ok !== false) await say(`⚠️ Pepsi portal sync fail: ${String(e.message).slice(0, 200)}\n(Password badla ho to GitHub secret OMS_KD_PASS update karo.)`).catch(() => {})
     throw e
   } finally {
     if (s) await s.logout()   // never leave the single portal session open
