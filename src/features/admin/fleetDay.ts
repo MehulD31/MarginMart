@@ -10,7 +10,10 @@ export interface Trip {
   km: number | null; soc_start: number | null; soc_end: number | null
   idle_min: number | null; halt_min: number | null; overspeed_min: number | null; waypoints: Waypoint[]
 }
-export interface Plan { id: string; route: string; status: string; driver: string | null; loaded: number; sold: number; returned: number; bills: number; sales_paise: number; bill_shops: string[] }
+export interface Plan { id: string; route: string; status: string; driver: string | null; loaded: number; sold: number; returned: number; bills: number; sales_paise: number; bill_shops: string[]
+  bill_list?: { shop: string; total_paise: number; located: boolean; at: string }[] }
+/** Euler's 6553.5 km is "no reading" (65535 / 10); a real range is ~150 km. */
+export const realRange = (km: number | null | undefined) => (km != null && km < 1000 ? km : null)
 export interface FleetVehicle {
   imei: string; reg_no: string; model: string | null; vehicle_id: string | null; vehicle: string | null; capacity: number | null
   lat: number | null; lng: number | null; speed: number | null; soc: number | null; range_km: number | null; km_today: number | null; odo: number | null

@@ -16,7 +16,9 @@ export function parseRvd(j, fallback = {}) {
     reg_no: d.meta?.registration_number ?? fallback.reg_no ?? '',
     model: d.meta?.vehicle_type ?? fallback.model ?? null,
     lat: num(c.latitude), lng: num(c.longitude), heading: num(d.location?.heading),
-    speed: num(d.speed), soc: num(d.battery?.soc), range_km: num(d.distance?.range), km_today: num(d.distance?.today), odo: num(d.distance?.odo),
+    // Euler sends 6553.5 (65535 / 10, "no reading") for range at times; a Turbo's range is ~150 km, so anything above 1000 is no reading
+    speed: num(d.speed), soc: num(d.battery?.soc), range_km: num(d.distance?.range) != null && num(d.distance?.range) < 1000 ? num(d.distance?.range) : null,
+    km_today: num(d.distance?.today), odo: num(d.distance?.odo),
     batt_temp: num(d.temperature?.battery), motor_temp: num(d.temperature?.motor), ttfc_min: num(d.battery?.ttfc),
     route_status: d.status?.route ?? null, live_km: num(d.distance?.live),
     state: st.vehicle_state?.value ?? null,

@@ -10,7 +10,7 @@ import { formatPaise } from '../../shared/money'
 import { casesNum } from '../../shared/cases'
 import { errorMessage } from '../../shared/ui/errors'
 import { Alert, Empty, PageHeader, Skeleton, type Msg } from '../../shared/ui/kit'
-import { summary, timeline, type Event, type FleetVehicle, type Shop } from './fleetDay'
+import { realRange, summary, timeline, type Event, type FleetVehicle, type Shop } from './fleetDay'
 
 // Live vehicles (owner, 28 Nov 2026; trip report 7 Dec 2026). Live position from Euler every minute (scripts/fleet/poll.mjs),
 // Euler's own trips every 10 minutes (fleet_trip), and the loading trip of the same day (cases, bills, sales), in one view:
@@ -54,7 +54,7 @@ function ago(iso: string | null, t: (k: string, o?: Record<string, unknown>) => 
   return h < 24 ? t('fleet.hrAgo', { n: h }) : new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
 }
 
-function DayMap({ v, events, godown }: { v: FleetVehicle; events: Event[]; godown: Day['godown'] }) {
+function DayMap({ v, events, godown, showNow }: { v: FleetVehicle; events: Event[]; godown: Day['godown']; showNow: boolean }) {
   const el = useRef<HTMLDivElement>(null)
   const map = useRef<L.Map | null>(null)
   const layer = useRef<L.LayerGroup | null>(null)
@@ -83,7 +83,7 @@ function DayMap({ v, events, godown }: { v: FleetVehicle; events: Event[]; godow
     })
     // the trip running now (no Euler waypoints yet): the minute readings after the last finished trip
     const lastEnd = v.trips.at(-1)?.end_at
-    const live = v.route.filter((p) => !lastEnd || Date.parse(p[2]) > Date.parse(lastEnd)).map((p) => [p[0], p[1]] as [number, number])
+    const live = showNow ? v.route.filter((p) => !lastEnd || Date.parse(p[2]) > Date.parse(lastEnd)).map((p) => [p[0], p[1]] as [number, number]) : []
     if (live.length > 1) { L.polyline(live, { color: '#0f172a', weight: 4, opacity: 0.6, dashArray: '6 6' }).addTo(g); live.forEach((p) => pts.push(p)) }
     let n = 0
     for (const e of events) {
@@ -94,13 +94,13 @@ function DayMap({ v, events, godown }: { v: FleetVehicle; events: Event[]; godow
         .bindTooltip(`${e.place.name ?? shortAddr(e.addr) ?? ''} · ${hm(e.min)}`).addTo(g)
     }
     if (godown?.lat != null && godown.lng != null) L.marker([godown.lat, godown.lng], { icon: pin('<span style="font-size:22px;filter:drop-shadow(0 1px 2px #0006)">🏠</span>') }).addTo(g)
-    if (v.lat != null && v.lng != null) {
+    if (showNow && v.lat != null && v.lng != null) {
       L.marker([v.lat, v.lng], { icon: pin(`<span style="background:#0f172a;color:#fff;font:600 12px/1.2 system-ui;padding:3px 7px;border-radius:999px;white-space:nowrap;box-shadow:0 1px 4px #0005">🚚 ${(v.vehicle ?? v.reg_no).replace(/</g, '')}</span>`) }).addTo(g)
       pts.push([v.lat, v.lng])
     }
-    const key = `${v.imei}:${v.trips.length}`
+    const key = `${v.imei}:${v.trips.length}:${showNow}`
     if (pts.length && fittedFor.current !== key) { m.fitBounds(L.latLngBounds(pts).pad(0.15), { maxZoom: 15 }); fittedFor.current = key }
-  }, [v, events, godown])
+  }, [v, events, godown, showNow])
   return <div ref={el} data-testid="fleet-map" className="fleet-map" />
 }
 
@@ -146,12 +146,12 @@ export default function FleetPage() {
         {/* every truck at a glance; tap one to see its day */}
         <div className="fleet-strip" role="tablist" aria-label={t('fleet.title')}>
           {list.map((v) => {
-            const st = liveState(v, now), km = v.trips.reduce((a, x) => a + Number(x.km ?? 0), 0) + (isToday && st === 'running' ? Number(v.live_km ?? 0) : 0)
+            const st = isToday ? liveState(v, now) : 'past', km = v.trips.reduce((a, x) => a + Number(x.km ?? 0), 0) + (isToday && st === 'running' ? Number(v.live_km ?? 0) : 0)
             return (
               <button key={v.imei} type="button" role="tab" aria-selected={v.imei === sel.imei} className="fleet-chip" onClick={() => setPick(v.imei)} data-testid="fleet-chip">
                 <span className={`dot dot-${st}`} aria-hidden="true" />
                 <span className="grow" style={{ textAlign: 'left', minWidth: 0 }}><b>{v.vehicle ?? v.reg_no}</b>
-                  <span className="cell-sub" style={{ display: 'block' }}>{km1(km)} km · {v.soc != null ? `${Math.round(v.soc)}%` : '—'}</span></span>
+                  <span className="cell-sub" style={{ display: 'block' }}>{km1(km)} km{isToday ? ` · ${v.soc != null ? `${Math.round(v.soc)}%` : '—'}` : ` · ${t('fleet.k.trips', { n: v.trips.length })}`}</span></span>
               </button>)
           })}
         </div>
@@ -169,7 +169,7 @@ export default function FleetPage() {
 
         {sel.plan && <BusinessCard v={sel} s={s} />}
 
-        <DayMap v={sel} events={events} godown={fleet.data?.godown ?? null} />
+        <DayMap v={sel} events={events} godown={fleet.data?.godown ?? null} showNow={isToday} />
         <div className="row cell-sub" style={{ gap: 14, flexWrap: 'wrap' }}>
           {sel.trips.map((tr, i) => <span key={tr.id}><i className="lg-line" style={{ background: TRIP_COLORS[i % TRIP_COLORS.length] }} /> {t('fleet.tripN', { n: i + 1 })} · {time(tr.start_at)}</span>)}
           {isToday && liveState(sel, now) === 'running' && <span><i className="lg-line" style={{ background: 'repeating-linear-gradient(90deg,#0f172a 0 5px,transparent 5px 9px)' }} /> {t('fleet.l.now')}</span>}
@@ -207,6 +207,10 @@ function VehicleNow({ v, now, isToday }: { v: FleetVehicle; now: number; isToday
   const { t } = useTranslation()
   const st = liveState(v, now)
   const soc = v.soc != null ? Math.round(v.soc) : null
+  // a past day: only the name; battery, state and position are "now" and would be read as that day's
+  if (!isToday) return (
+    <div className="card" data-testid="fleet-now"><div className="cell-title">{v.vehicle ? `${v.vehicle} · ${v.reg_no}` : v.reg_no}</div>
+      <div className="cell-sub">{v.model ?? ''}{v.odo != null ? `${v.model ? ' · ' : ''}${t('fleet.odo', { n: Math.round(v.odo) })}` : ''}</div></div>)
   return (
     <div className="card stack" style={{ gap: 10 }} data-testid="fleet-now">
       <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -220,7 +224,7 @@ function VehicleNow({ v, now, isToday }: { v: FleetVehicle; now: number; isToday
       {isToday && st === 'running' && v.live_km ? <Alert msg={{ kind: 'success', text: t('fleet.onTrip', { n: km1(v.live_km) }) }} /> : null}
       <div className="fleet-battery" aria-label={t('fleet.k.battery')}>
         <i style={{ width: `${soc ?? 0}%`, background: soc != null && soc < 20 ? '#dc2626' : soc != null && soc < 40 ? '#f59e0b' : '#22c55e' }} />
-        <span>{soc != null ? `${soc}%` : '—'}{v.range_km != null ? ` · ${t('fleet.range', { n: Math.round(v.range_km) })}` : ''}{st === 'charging' && v.ttfc_min ? ` · ${t('fleet.full', { t: hm(v.ttfc_min) })}` : ''}</span>
+        <span>{soc != null ? `${soc}%` : '—'}{realRange(v.range_km) != null ? ` · ${t('fleet.range', { n: Math.round(realRange(v.range_km)!) })}` : ''}{st === 'charging' && v.ttfc_min ? ` · ${t('fleet.full', { t: hm(v.ttfc_min) })}` : ''}</span>
       </div>
       <div className="row" style={{ gap: 16, flexWrap: 'wrap' }}>
         {v.batt_temp != null && <span className="cell-sub num"><Thermometer size={15} aria-hidden="true" style={{ verticalAlign: '-3px' }} /> {t('fleet.temps', { b: Math.round(v.batt_temp), m: Math.round(v.motor_temp ?? 0) })}</span>}
@@ -242,6 +246,9 @@ function BusinessCard({ v, s }: { v: FleetVehicle; s: ReturnType<typeof summary>
         <div><span>{t('fleet.b.perKm')}</span><b className="num">{s.salesPerKm ? rupees(s.salesPerKm) : '—'}</b></div>
       </div>
       <div className="cell-sub">{t('fleet.b.line', { bills: p.bills, cpk: s.casesPerKm ? casesNum(s.casesPerKm) : '—' })}</div>
+      {/* who the bills went to; a shop with no map location can't be matched to a stop, so say so */}
+      {(p.bill_list ?? []).length > 0 && <ul className="plain-list stack" style={{ gap: 4 }} data-testid="fleet-bills">{p.bill_list!.map((b, i) => (
+        <li key={i} className="row-between" style={{ gap: 8 }}><span>{b.shop}{!b.located && <span className="cell-sub"> · {t('fleet.b.noPin')}</span>}</span><b className="num">{rupees(b.total_paise)}</b></li>))}</ul>}
     </div>)
 }
 
