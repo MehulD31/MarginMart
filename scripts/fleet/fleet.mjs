@@ -17,11 +17,61 @@ export function parseRvd(j, fallback = {}) {
     model: d.meta?.vehicle_type ?? fallback.model ?? null,
     lat: num(c.latitude), lng: num(c.longitude), heading: num(d.location?.heading),
     speed: num(d.speed), soc: num(d.battery?.soc), range_km: num(d.distance?.range), km_today: num(d.distance?.today), odo: num(d.distance?.odo),
+    batt_temp: num(d.temperature?.battery), motor_temp: num(d.temperature?.motor), ttfc_min: num(d.battery?.ttfc),
+    route_status: d.status?.route ?? null, live_km: num(d.distance?.live),
     state: st.vehicle_state?.value ?? null,
     online: st.connectivity_state?.value ? st.connectivity_state.value !== 'Offline' : null,
     seen_at: lua ? new Date(lua * 1000).toISOString() : null,
     updated_at: new Date().toISOString(),
   }
+}
+
+/** IST date (YYYY-MM-DD) of a moment. */
+export const istDay = (d) => new Date(new Date(d).getTime() + 330 * 60000).toISOString().slice(0, 10)
+
+/** Euler v5/get-trips trip -> fleet_trip row (without waypoints/analytics). Euler times are unix seconds. Only ended trips. */
+export function parseTrip(x) {
+  if (!x?.trip_id || !x.trip_ended || !x.start?.time) return null
+  const num = (v) => (v == null || v === '' || Number.isNaN(Number(v)) ? null : Number(v))
+  const at = (s) => (num(s) ? new Date(num(s) * 1000).toISOString() : null)
+  const start_at = at(x.start.time)
+  return {
+    trip_id: String(x.trip_id), imei: String(x.imei ?? ''), day: istDay(start_at), start_at, end_at: at(x.end?.time), ended: true,
+    start_lat: num(x.start.location?.latitude), start_lng: num(x.start.location?.longitude), start_addr: x.start.address ?? null,
+    end_lat: num(x.end?.location?.latitude), end_lng: num(x.end?.location?.longitude), end_addr: x.end?.address ?? null,
+    km: num(x.distance?.value), soc_start: num(x.start.soc), soc_end: num(x.end?.soc), odo_start: num(x.start.odo), odo_end: num(x.end?.odo),
+    updated_at: new Date().toISOString(),
+  }
+}
+/** Euler trip-analytics -> minutes of idle / halt / overspeed (keys 1, 2, 3). */
+export function parseAnalytics(j) {
+  const ev = j?.data?.event_analytics ?? []
+  const min = (k) => { const e = ev.find((x) => Number(x.key) === k); return e ? Math.round(Number(e.duration_sec || 0) / 60) : null }
+  return { idle_min: min(1), halt_min: min(2), overspeed_min: min(3) }
+}
+/** Euler waypoints [[iso, lat, lng, overspeed?]] -> the same, numbers cleaned, bad points dropped. */
+export function parseWaypoints(j) {
+  return (j?.data ?? []).map((w) => [w[0], Number(w[1]), Number(w[2]), w[3] ? 1 : 0])
+    .filter((w) => w[0] && Number.isFinite(w[1]) && Number.isFinite(w[2]) && !(w[1] === 0 && w[2] === 0))
+}
+
+/** End-of-day Telegram lines for one truck. v: { name, trips: fleet_trip rows, plan?: { sales_paise, sold, bills } }. */
+export function dayReportLines(v) {
+  const trips = v.trips ?? []
+  if (!trips.length) return [`🚚 ${v.name}: aaj nahi chali`]
+  const km = trips.reduce((a, t) => a + Number(t.km ?? 0), 0)
+  const driveMin = trips.reduce((a, t) => a + (t.end_at ? (Date.parse(t.end_at) - Date.parse(t.start_at)) / 60000 : 0), 0)
+  const socUsed = trips.reduce((a, t) => a + Math.max(0, Number(t.soc_start ?? 0) - Number(t.soc_end ?? 0)), 0)
+  const hm = (m) => `${Math.floor(m / 60)}h ${Math.round(m % 60)}m`
+  const time = (s) => new Date(s).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' })
+  const os = trips.reduce((a, t) => a + Number(t.overspeed_min ?? 0), 0)
+  const lines = [`🚚 <b>${v.name}</b>: ${Math.round(km * 10) / 10} km · ${trips.length} trip · chali ${hm(driveMin)} (${time(trips[0].start_at)} – ${time(trips.at(-1).end_at ?? trips.at(-1).start_at)})`,
+    `   🔋 battery ${Math.round(socUsed)}% kharch${socUsed > 0 ? ` · ${Math.round((km / socUsed) * 10) / 10} km per 1%` : ''}${os ? ` · ⚠️ overspeed ${os} min` : ''}`]
+  if (v.plan && Number(v.plan.sales_paise) > 0) {
+    const rs = Math.round(Number(v.plan.sales_paise) / 100)
+    lines.push(`   💰 bikri ₹${rs.toLocaleString('en-IN')} · ${Math.round(Number(v.plan.sold) * 100) / 100} peti · ${v.plan.bills} bill${km > 0 ? ` · ₹${Math.round(rs / km).toLocaleString('en-IN')} per km` : ''}`)
+  }
+  return lines
 }
 
 /** Minutes since midnight in IST. */

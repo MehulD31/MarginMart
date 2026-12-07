@@ -3,7 +3,7 @@
 // start/stop/lock commands. Started every hour by pg_cron (/api/tick?mode=fleet -> .github/workflows/fleet.yml); runs ~57 minutes,
 // one reading a minute. Alerts (low battery, moving at night) go to the KD Telegram group once each (ops_log).
 import { db, env, tg } from '../scheme-bot/lib.mjs'
-import { alertsFor, isNewPoint, movedEnough, parseRvd } from './fleet.mjs'
+import { alertsFor, dayReportLines, istDay, istMinutes, isNewPoint, movedEnough, parseAnalytics, parseRvd, parseTrip, parseWaypoints } from './fleet.mjs'
 
 const B = 'https://shepherd.eulermotors.com/api/'
 const H = { client: 'web', 'Content-Type': 'application/json', Origin: 'https://shepherd.eulermotors.com' }
@@ -43,13 +43,49 @@ async function alertOnce(job, key, text) {
   await mark(job, key, text.slice(0, 200))
 }
 
+/** Copy finished Euler trips of today (and yesterday, for trips that ended after midnight) into fleet_trip. A trip's route points
+ * and idle/halt/overspeed minutes are read once, after it ended. Re-running only updates the same rows (trip_id is the key). */
+async function syncTrips(list) {
+  const now = new Date()
+  const from = new Date(`${istDay(new Date(now.getTime() - 86400000))}T00:00:00+05:30`).toISOString(), to = now.toISOString()
+  const have = new Map((await db(`fleet_trip?start_at=gte.${from}&select=trip_id,analytics_at`)).map((r) => [r.trip_id, r.analytics_at]))
+  for (const v of list) {
+    const j = await get('v5/get-trips', { vehicle_ids: `[${v.imei}]`, from, to, page_no: 0, limit: 100, reg_num: v.v_reg_num })
+    for (const x of [...(j?.data?.all ?? []), ...(j?.data?.today ?? [])]) {
+      const row = parseTrip(x)
+      if (!row) continue
+      if (!have.get(row.trip_id)) {
+        const [wp, an] = await Promise.all([
+          get('trips/v1/waypoints', { t_id: row.trip_id, imei: v.imei }).catch(() => null),
+          get('v3/trip-analytics', { t_id: row.trip_id, reg_num: v.v_reg_num }).catch(() => null)])
+        Object.assign(row, parseAnalytics(an), { waypoints: parseWaypoints(wp), analytics_at: new Date().toISOString() })
+      }
+      await db('fleet_trip?on_conflict=trip_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(row) })
+    }
+  }
+}
+
+/** Once a day after 21:00 IST: one Telegram message with every truck's km, time, battery and sales per km. */
+async function maybeDayReport() {
+  if (istMinutes() < 21 * 60) return
+  const day = today()
+  if (await done('fleet-day-report', day)) return
+  const r = await db('rpc/fleet_day', { method: 'POST', body: JSON.stringify({ p_day: day }) })
+  const vs = (r?.vehicles ?? []).filter((v) => v.vehicle && !/^QA /.test(v.vehicle))
+  if (!vs.length) return
+  const lines = [`🚚 <b>Aaj ki gaadi report</b> (${day})`, ...vs.flatMap((v) => dayReportLines({ name: v.vehicle, trips: v.trips, plan: v.plan })),
+    `<i>Poori report: website → Live vehicles</i>`]
+  await tg('sendMessage', { chat_id: env('KD_CHAT_ID'), text: lines.join('\n'), parse_mode: 'HTML', disable_web_page_preview: true })
+  await mark('fleet-day-report', day, lines.join('\n').slice(0, 200))
+}
+
 async function main() {
   try { await login() } catch (e) {
     await alertOnce('fleet-login-fail', today(), `⚠️ Euler (gaadi tracking) login fail: ${e.message}. Website pe live location update nahi hogi.`)
     throw e
   }
   const end = Date.now() + RUN_MIN * 60000
-  let list = [], listAt = 0, fails = 0
+  let list = [], listAt = 0, fails = 0, tripsAt = 0, tripFails = 0
   const seen = new Map((await db('fleet_vehicle?select=imei,seen_at')).map((r) => [r.imei, r.seen_at]))
   const lastPos = new Map((await db('fleet_point?select=imei,lat,lng&order=at.desc&limit=10')).map((r) => [r.imei, r]))
   const names = new Map()
@@ -73,6 +109,16 @@ async function main() {
         }
         const label = names.get(row.imei) ? `${names.get(row.imei)} (${row.reg_no})` : row.reg_no
         for (const a of alertsFor({ ...row, label })) await alertOnce(a.job, a.key, a.text)
+      }
+      // every 10 minutes: copy today's finished trips (and yesterday's late ones once in the morning) from Euler
+      if (t0 - tripsAt > 10 * 60000) {
+        tripsAt = t0
+        try { await syncTrips(list); tripFails = 0 } catch (e) {
+          tripFails++
+          console.log('trip sync failed', e.message)
+          if (tripFails === 3) await alertOnce('fleet-trips-fail', today(), `⚠️ Gaadi ki trip report Euler se nahi aa rahi: ${e.message.slice(0, 150)}`)
+        }
+        await maybeDayReport().catch((e) => console.log('day report failed', e.message))
       }
       fails = 0
     } catch (e) {

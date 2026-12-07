@@ -1832,8 +1832,20 @@
     "title": "Live vehicles", "sub": "Where each truck is now and where it went today. Updates every minute from Euler.",
     "day": "Route of", "none": "No vehicle data yet. It starts within an hour.", "stale": "Tracking has not updated since {{at}}. The watchdog restarts it and tells the group.",
     "updated": "updated {{at}}", "justNow": "just now", "minAgo": "{{n}} min ago", "hrAgo": "{{n}} h ago",
-    "state": { "running": "Running", "parked": "Parked", "sleep": "Parked (asleep)", "offline": "Offline" },
-    "range": "{{n}} km range", "kmToday": "{{n}} km today", "openMap": "Open in Google Maps", "whichTruck": "Which truck is this?", "notLinked": "Not set"
+    "state": { "running": "Running", "parked": "Parked", "sleep": "Parked (asleep)", "offline": "Offline", "charging": "Charging" },
+    "range": "{{n}} km range", "kmToday": "{{n}} km today", "openMap": "Open in Google Maps", "whichTruck": "Which truck is this?", "notLinked": "Not set",
+    "sub2": "Each truck's day: how far, how long, where it stopped, which shops, battery and sales per km. Live from Euler.",
+    "today": "Today", "yesterday": "Yesterday", "odo": "{{n}} km total", "onTrip": "On a trip now: {{n}} km so far",
+    "full": "full in {{t}}", "temps": "Battery {{b}}°C · motor {{m}}°C",
+    "k": { "km": "Distance", "trips": "{{n}} trips", "drive": "Driving", "stopped": "Stopped", "stops": "{{n}} stops", "battery": "Battery used",
+      "kmPerPct": "{{n}} km per 1%", "shops": "Shops stopped at", "billedOf": "{{a}} of {{b}} billed shops", "noTrip": "no loading trip",
+      "speed": "Top speed", "overspeed": "overspeed {{n}} min", "noOverspeed": "no overspeed" },
+    "b": { "title": "Loading trip · {{r}}", "driver": "Driver: {{d}}", "loaded": "Cases loaded", "sold": "Cases sold", "sales": "Sales", "perKm": "Sales per km",
+      "line": "{{bills}} bills · {{cpk}} cases per km" },
+    "l": { "billed": "shop, billed", "noBill": "shop, no bill", "other": "other stop", "overspeed": "overspeed" },
+    "godown": "Godown", "dayTitle": "The day, step by step", "tripN": "Trip {{n}}", "avg": "avg {{n}} km/h", "idle": "idle {{n}} min",
+    "billed": "billed", "noBill": "no bill", "parked": "parked, engine off", "stopEngineOn": "stopped, engine on", "unknownPlace": "Unknown place",
+    "noTrips": "No trips on this day.", "week": "Last 7 days (km)", "setup": "Link GPS to trucks"
   },
   "srep": {
     "title": "Sales report",

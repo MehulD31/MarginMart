@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest'
+import { metres, placeOf, stopsInTrip, summary, timeline, type Trip, type Waypoint } from './fleetDay'
+
+const godown = { lat: 21.23235, lng: 81.40525 }
+const shops = [{ id: 's1', name: 'Sharma Kirana', lat: 21.2306, lng: 81.4339 }, { id: 's2', name: 'Gupta Store', lat: 21.2200, lng: 81.3900 }]
+const wp = (min: number, lat: number, lng: number): Waypoint => [new Date(Date.parse('2026-12-07T08:00:00Z') + min * 60000).toISOString(), lat, lng, 0]
+const trip = (id: string, start: string, end: string, o: Partial<Trip> = {}): Trip => ({ id, start_at: start, end_at: end, ended: true,
+  start: { lat: 21.2224, lng: 81.3861, addr: 'Light Industrial Area' }, end: { lat: 21.2324, lng: 81.4053, addr: 'Hathkhoj' },
+  km: 6, soc_start: 69, soc_end: 64, idle_min: 0, halt_min: 0, overspeed_min: 0, waypoints: [], ...o })
+
+describe('fleet day', () => {
+  it('measures metres', () => { expect(Math.round(metres(21.2306, 81.4339, 21.2306, 81.4349))).toBeGreaterThan(95) })
+  it('matches the godown first, then the nearest shop, else other', () => {
+    expect(placeOf(21.23241, 81.405289, shops, godown).kind).toBe('godown')
+    const p = placeOf(21.23065, 81.43395, shops, godown, new Set(['s1']))
+    expect(p).toMatchObject({ kind: 'shop', name: 'Sharma Kirana', billed: true })
+    expect(placeOf(21.30, 81.50, shops, godown).kind).toBe('other')
+  })
+  it('finds a 5-minute stop inside a trip, not a moving stretch', () => {
+    const w = [wp(0, 21.2200, 81.3800), wp(1, 21.2250, 81.3850), wp(2, 21.2306, 81.4339), wp(3, 21.23062, 81.43392), wp(5, 21.23061, 81.4339), wp(7, 21.2306, 81.43391), wp(8, 21.2400, 81.4500)]
+    const s = stopsInTrip(w)
+    expect(s).toHaveLength(1)
+    expect(Math.round(s[0].min)).toBe(5)
+  })
+  it('builds the day: trip, stop inside it, parked at godown, next trip', () => {
+    const t1 = trip('a', '2026-12-07T08:00:00Z', '2026-12-07T08:54:00Z', { waypoints: [wp(10, 21.2306, 81.4339), wp(12, 21.23061, 81.43391), wp(16, 21.2306, 81.4339)] })
+    const t2 = trip('b', '2026-12-07T09:30:00Z', '2026-12-07T11:40:00Z', { km: 20.72, soc_start: 64, soc_end: 47, overspeed_min: 5 })
+    const ev = timeline({ trips: [t2, t1], plan: { id: 'p', route: 'V1', status: 'out', driver: null, loaded: 55, sold: 40, returned: 0, bills: 3, sales_paise: 2600000, bill_shops: ['s1'] } }, shops, godown)
+    expect(ev.map((e) => e.kind === 'trip' ? `trip${e.n}` : e.parked ? `parked:${e.place.kind}` : `stop:${e.place.kind}`))
+      .toEqual(['trip1', 'stop:shop', 'parked:godown', 'trip2'])
+    const s = summary({ trips: [t1, t2], plan: { id: 'p', route: 'V1', status: 'out', driver: null, loaded: 55, sold: 40, returned: 0, bills: 3, sales_paise: 2600000, bill_shops: ['s1'] }, route: [[0, 0, '', 42], [0, 0, '', 58]] }, ev)
+    expect(s).toMatchObject({ km: 26.72, trips: 2, socUsed: 22, shopStops: 1, billedVisited: 1, overspeedMin: 5, maxKmh: 58 })
+    expect(Math.round(s.driveMin)).toBe(184)
+    expect(Math.round(s.stopMin)).toBe(42)          // 6 min at the shop + 36 min parked
+    expect(Math.round(s.salesPerKm! / 100)).toBe(973)
+  })
+})
