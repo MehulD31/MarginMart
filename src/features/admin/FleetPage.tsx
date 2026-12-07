@@ -10,7 +10,8 @@ import { formatPaise } from '../../shared/money'
 import { casesNum } from '../../shared/cases'
 import { errorMessage } from '../../shared/ui/errors'
 import { Alert, Empty, PageHeader, Skeleton, type Msg } from '../../shared/ui/kit'
-import { realRange, summary, timeline, type Event, type FleetVehicle, type Shop } from './fleetDay'
+import { realRange, routeCoverage, summary, timeline, type Event, type FleetVehicle, type RouteShop } from './fleetDay'
+import { useTripBoard } from './trips'
 
 // Live vehicles (owner, 28 Nov 2026; trip report 7 Dec 2026). Live position from Euler every minute (scripts/fleet/poll.mjs),
 // Euler's own trips every 10 minutes (fleet_trip), and the loading trip of the same day (cases, bills, sales), in one view:
@@ -33,8 +34,8 @@ const useFleetDay = (day: string) => useQuery({
 })
 const useShopPins = () => useQuery({
   queryKey: ['shop-pins'], staleTime: 10 * 60_000,
-  queryFn: async () => (await must<{ id: string; name: string; lat: number | null; lng: number | null }[]>(supabase.from('shop').select('id, name, lat, lng').eq('active', true).not('lat', 'is', null)))
-    .filter((s): s is Shop => s.lat != null && s.lng != null),
+  queryFn: async () => (await must<{ id: string; name: string; lat: number | null; lng: number | null; route_id: string }[]>(supabase.from('shop').select('id, name, lat, lng, route_id').eq('active', true).not('lat', 'is', null).limit(5000)))
+    .filter((s): s is RouteShop => s.lat != null && s.lng != null),
 })
 
 /** running / charging / parked / sleep / offline from the latest reading. */
@@ -168,6 +169,7 @@ export default function FleetPage() {
         </div>
 
         {sel.plan && <BusinessCard v={sel} s={s} />}
+        {sel.plan?.route_ids?.length ? <RouteCover events={events} shops={shops.data ?? []} routeIds={sel.plan.route_ids} route={sel.plan.route} /> : null}
 
         <DayMap v={sel} events={events} godown={fleet.data?.godown ?? null} showNow={isToday} />
         <div className="row cell-sub" style={{ gap: 14, flexWrap: 'wrap' }}>
@@ -183,6 +185,7 @@ export default function FleetPage() {
         </div>
 
         <Timeline events={events} v={sel} isToday={isToday} now={now} />
+        <NoGps day={day} linked={new Set(list.flatMap((v) => (v.vehicle_id ? [v.vehicle_id] : [])))} />
         <Week v={sel} />
 
         <details className="card">
@@ -246,21 +249,65 @@ function BusinessCard({ v, s }: { v: FleetVehicle; s: ReturnType<typeof summary>
         <div><span>{t('fleet.b.perKm')}</span><b className="num">{s.salesPerKm ? rupees(s.salesPerKm) : '—'}</b></div>
       </div>
       <div className="cell-sub">{t('fleet.b.line', { bills: p.bills, cpk: s.casesPerKm ? casesNum(s.casesPerKm) : '—' })}</div>
+      {(v.plans ?? []).length > 1 && <div className="cell-sub" data-testid="fleet-plans">{t('fleet.b.many', { n: v.plans!.length })}: {v.plans!.map((x) => t('fleet.b.one', { at: time(x.at), c: casesNum(x.loaded), s: rupees(x.sales_paise) })).join(' · ')}</div>}
       {/* who the bills went to; a shop with no map location can't be matched to a stop, so say so */}
       {(p.bill_list ?? []).length > 0 && <ul className="plain-list stack" style={{ gap: 4 }} data-testid="fleet-bills">{p.bill_list!.map((b, i) => (
         <li key={i} className="row-between" style={{ gap: 8 }}><span>{b.shop}{!b.located && <span className="cell-sub"> · {t('fleet.b.noPin')}</span>}</span><b className="num">{rupees(b.total_paise)}</b></li>))}</ul>}
     </div>)
 }
 
+/** Of the route's shops, which the truck stopped at and which it missed (owner: "which shops did it not go to?"). */
+function RouteCover({ events, shops, routeIds, route }: { events: Event[]; shops: RouteShop[]; routeIds: string[]; route: string }) {
+  const { t } = useTranslation()
+  const c = routeCoverage(events, shops, routeIds)
+  if (!c.total) return null
+  const pct = Math.round((c.visited.length / c.total) * 100)
+  return (
+    <details className="card" data-testid="fleet-cover">
+      <summary className="stack" style={{ gap: 6, cursor: 'pointer' }}>
+        <span className="row-between" style={{ gap: 8 }}><b>{t('fleet.c.title', { r: route })}</b><b className="num">{c.visited.length} / {c.total}</b></span>
+        <span className="fleet-battery" style={{ height: 10 }}><i style={{ width: `${pct}%`, background: pct >= 50 ? '#22c55e' : '#f59e0b' }} /></span>
+        <span className="cell-sub">{t('fleet.c.sub', { n: c.missed.length })}{c.offRoute ? ` · ${t('fleet.c.off', { n: c.offRoute })}` : ''}</span>
+      </summary>
+      <ul className="plain-list fleet-missed">{c.missed.map((s) => (
+        <li key={s.id} className="row-between" style={{ gap: 8 }}><span>{s.name}</span>
+          <a className="cell-sub" href={`https://maps.google.com/?q=${s.lat},${s.lng}`} target="_blank" rel="noreferrer">{t('fleet.map')}</a></li>))}</ul>
+    </details>)
+}
+
+/** Trucks that had a loading trip but no GPS (rented, or GPS not linked): their cases and sales, so the day is complete. */
+function NoGps({ day, linked }: { day: string; linked: Set<string> }) {
+  const { t } = useTranslation()
+  const board = useTripBoard(day)
+  const rows = (board.data ?? []).filter((b) => b.plan_id && b.status && b.status !== 'planning' && !linked.has(b.vehicle_id))
+  if (!rows.length) return null
+  return (
+    <div className="card stack" style={{ gap: 8 }} data-testid="fleet-nogps">
+      <b>{t('fleet.n.title')}</b>
+      <ul className="plain-list stack" style={{ gap: 6 }}>{rows.map((b) => (
+        <li key={b.vehicle_id} className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <span><b>{b.vehicle}</b> <span className="cell-sub">· {b.route}</span></span>
+          <span className="cell-sub num">{t('fleet.n.line', { l: casesNum(b.loaded), s: casesNum(b.sold), r: rupees(b.sales_paise) })}</span></li>))}</ul>
+      <span className="cell-sub">{t('fleet.n.hint')}</span>
+    </div>)
+}
+
 function Timeline({ events, v, isToday, now }: { events: Event[]; v: FleetVehicle; isToday: boolean; now: number }) {
   const { t } = useTranslation()
+  // phone-friendly: trips, shop stops and godown by default; short stops elsewhere one tap away
+  const [all, setAll] = useState(false)
   if (!events.length) return <div className="card"><Empty icon={<Truck size={24} />} title={t('fleet.noTrips')} /></div>
+  const hidden = events.filter((e) => e.kind === 'stop' && e.place.kind === 'other').length
+  const numbered = new Map<Event, number>()
+  let k = 0
+  for (const e of events) if (e.kind === 'stop' && e.place.kind !== 'godown') numbered.set(e, ++k)
+  const shown = all ? events : events.filter((e) => !(e.kind === 'stop' && e.place.kind === 'other'))
   const name = (e: Extract<Event, { kind: 'stop' }>) => e.place.kind === 'godown' ? t('fleet.godown') : e.place.kind === 'shop' ? e.place.name : (shortAddr(e.addr) ?? t('fleet.unknownPlace'))
-  let n = 0
   return (
     <div className="card stack" style={{ gap: 0 }} data-testid="fleet-timeline">
-      <b style={{ marginBottom: 8 }}>{t('fleet.dayTitle')}</b>
-      <ol className="fleet-tl">{events.map((e, i) => {
+      <div className="row-between" style={{ marginBottom: 8, gap: 8, flexWrap: 'wrap' }}><b>{t('fleet.dayTitle')}</b>
+        {hidden > 0 && <button type="button" className="btn-sm" onClick={() => setAll((x) => !x)} data-testid="fleet-all-stops">{all ? t('fleet.lessStops') : t('fleet.allStops', { n: hidden })}</button>}</div>
+      <ol className="fleet-tl">{shown.map((e, i) => {
         if (e.kind === 'trip') {
           const c = TRIP_COLORS[(e.n - 1) % TRIP_COLORS.length]
           return (
@@ -271,7 +318,7 @@ function Timeline({ events, v, isToday, now }: { events: Event[]; v: FleetVehicl
                 {e.trip.overspeed_min ? <span className="text-warn"> · {t('fleet.k.overspeed', { n: e.trip.overspeed_min })}</span> : null}{e.trip.idle_min ? ` · ${t('fleet.idle', { n: e.trip.idle_min })}` : ''}</div>
             </li>)
         }
-        if (e.place.kind !== 'godown') n++
+        const n = numbered.get(e)
         return (
           <li key={`s${i}`} className={`tl-stop tl-${e.place.kind}`}>
             <div className="row-between" style={{ gap: 8 }}>

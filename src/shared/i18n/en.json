@@ -1841,11 +1841,14 @@
       "kmPerPct": "{{n}} km per 1%", "shops": "Shops stopped at", "billedOf": "{{a}} of {{b}} billed shops", "noTrip": "no loading trip",
       "speed": "Top speed", "overspeed": "overspeed {{n}} min", "noOverspeed": "no overspeed" },
     "b": { "title": "Loading trip · {{r}}", "driver": "Driver: {{d}}", "loaded": "Cases loaded", "sold": "Cases sold", "sales": "Sales", "perKm": "Sales per km",
-      "line": "Bills: {{bills}} · {{cpk}} cases per km", "noPin": "no map location, can't match to a stop" },
+      "line": "Bills: {{bills}} · {{cpk}} cases per km", "many": "{{n}} loading trips", "one": "{{at}}: {{c}} cases, {{s}}", "noPin": "no map location, can't match to a stop" },
     "l": { "now": "trip running now", "stops": "Stops (numbered circles):", "billed": "shop, billed", "noBill": "shop, no bill", "other": "other stop", "overspeed": "overspeed" },
     "godown": "Godown", "dayTitle": "The day, step by step", "tripN": "Trip {{n}}", "avg": "avg {{n}} km/h", "idle": "idle {{n}} min",
     "billed": "billed", "noBill": "no bill", "parked": "parked, engine off", "stopEngineOn": "stopped, engine on", "unknownPlace": "Stop, no saved shop nearby",
-    "noTrips": "No trips on this day.", "map": "map", "week": "Last 7 days (km)", "setup": "Link GPS to trucks"
+    "noTrips": "No trips on this day.", "map": "map",
+    "allStops": "Show {{n}} more stops", "lessStops": "Shops and godown only",
+    "c": { "title": "Route shops · {{r}}", "sub": "{{n}} shops on this route it did not stop at (tap to see)", "off": "{{n}} shops from other routes" },
+    "n": { "title": "Trucks without GPS today", "line": "loaded {{l}} · sold {{s}} · {{r}}", "hint": "A rented truck, or a GPS not linked to the truck yet (Link GPS to trucks, below)." }, "week": "Last 7 days (km)", "setup": "Link GPS to trucks"
   },
   "srep": {
     "title": "Sales report",

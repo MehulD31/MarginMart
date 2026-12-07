@@ -1149,3 +1149,5 @@ dialog::backdrop { background: rgb(15 23 42 / 0.45); backdrop-filter: blur(3px);
 .fleet-week i { width: 70%; min-height: 2px; border-radius: 6px 6px 2px 2px; background: #22c55e; }
 .lg-line { width: 22px; height: 5px; border-radius: 3px; display: inline-block; vertical-align: middle; }
 .dot-past { background: #94a3b8; }
+.fleet-missed { display: grid; gap: 6px; margin-top: 10px; max-height: 320px; overflow: auto; }
+.fleet-missed li { padding: 6px 8px; border-radius: 8px; background: var(--line-2, #f8fafc); }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { metres, placeOf, stopsInTrip, summary, timeline, type Trip, type Waypoint } from './fleetDay'
+import { metres, placeOf, realRange, routeCoverage, stopsInTrip, summary, timeline, type Trip, type Waypoint } from './fleetDay'
 
 const godown = { lat: 21.23235, lng: 81.40525 }
 const shops = [{ id: 's1', name: 'Sharma Kirana', lat: 21.2306, lng: 81.4339 }, { id: 's2', name: 'Gupta Store', lat: 21.2200, lng: 81.3900 }]
@@ -34,6 +34,17 @@ describe('fleet day', () => {
     expect(Math.round(s.stopMin)).toBe(42)          // 6 min at the shop + 36 min parked
     expect(Math.round(s.salesPerKm! / 100)).toBe(973)
   })
+  it('route coverage: visited, missed and shops from other routes', () => {
+    const rs = [{ ...shops[0], route_id: 'r1' }, { ...shops[1], route_id: 'r1' }, { id: 's3', name: 'Other', lat: 21.30, lng: 81.30, route_id: 'r2' }]
+    const t1 = trip('a', '2026-12-07T08:00:00Z', '2026-12-07T08:54:00Z', { waypoints: [wp(10, 21.2306, 81.4339), wp(14, 21.23061, 81.43391)] })
+    const ev = timeline({ trips: [t1], plan: null }, rs, godown)
+    const c = routeCoverage(ev, rs, ['r1'])
+    expect(c.total).toBe(2)
+    expect(c.visited.map((s) => s.id)).toEqual(['s1'])
+    expect(c.missed.map((s) => s.id)).toEqual(['s2'])
+    expect(routeCoverage(ev, rs, ['r2']).offRoute).toBe(1)
+  })
+  it("ignores Euler's 6553.5 km range", () => { expect(realRange(6553.5)).toBeNull(); expect(realRange(150)).toBe(150) })
   it('merges stops in a row at the godown into one', () => {
     const t1 = trip('a', '2026-12-07T08:00:00Z', '2026-12-07T08:20:00Z', { waypoints: [
       wp(0, 21.23235, 81.40525), wp(7, 21.23236, 81.40526), wp(9, 21.2400, 81.4200), wp(11, 21.23235, 81.40525), wp(19, 21.23236, 81.40524)] })

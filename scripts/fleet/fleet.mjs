@@ -57,6 +57,44 @@ export function parseWaypoints(j) {
     .filter((w) => w[0] && Number.isFinite(w[1]) && Number.isFinite(w[2]) && !(w[1] === 0 && w[2] === 0))
 }
 
+export const LONG_STOP_MIN = 30          // stopped this long away from the godown and every shop -> one Telegram alert
+export const FAR_KM = 25                 // further than this from the godown -> one alert a day
+export const STILL_M = 80                // within this many metres counts as "not moved"
+const NEAR_SHOP_M = 100, NEAR_GODOWN_M = 200
+
+/** Metres between two points. */
+export function dist(a, b) {
+  const R = 6371000, r = Math.PI / 180
+  const dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) ** 2
+  return 2 * R * Math.asin(Math.sqrt(x))
+}
+
+/** Stop + area alerts for one reading during the working day (06:00-22:00 IST). `still` = { lat, lng, since } kept per truck by the
+ * caller; returns the new `still` and the alerts (each sent once: job + key). Night moves are handled by alertsFor. */
+export function stopAlerts(prev, row, { shops = [], godown = null, label, now = new Date() } = {}) {
+  if (row.lat == null || row.lng == null) return { still: prev, alerts: [] }
+  const here = { lat: row.lat, lng: row.lng }
+  const still = prev && dist(prev, here) <= STILL_M ? prev : { ...here, since: (row.seen_at ?? now.toISOString()) }
+  const alerts = []
+  const day = new Date(now.getTime() + 330 * 60000).toISOString().slice(0, 10)
+  const m = istMinutes(now)
+  if (m < 6 * 60 || m >= 22 * 60) return { still, alerts }
+  const name = label ?? row.reg_no
+  const link = mapLink(row.lat.toFixed(5), row.lng.toFixed(5))
+  const nearGodown = godown?.lat != null && dist(godown, here) <= NEAR_GODOWN_M
+  const mins = (now.getTime() - Date.parse(still.since)) / 60000
+  if (!nearGodown && mins >= LONG_STOP_MIN && !shops.some((s) => dist(s, here) <= NEAR_SHOP_M)) {
+    alerts.push({ job: 'fleet-long-stop', key: `${row.imei}:${still.since}`,
+      text: `⏸ ${name} ${Math.round(mins)} minute se ek jagah khadi hai, paas me koi dukaan ya godown nahi. Location: ${link}` })
+  }
+  if (godown?.lat != null && dist(godown, here) > FAR_KM * 1000) {
+    alerts.push({ job: 'fleet-far', key: `${row.imei}:${day}`,
+      text: `📍 ${name} godown se ${Math.round(dist(godown, here) / 1000)} km door hai (route area ke bahar?). Location: ${link}` })
+  }
+  return { still, alerts }
+}
+
 /** End-of-day Telegram lines for one truck. v: { name, trips: fleet_trip rows, plan?: { sales_paise, sold, bills } }. */
 export function dayReportLines(v) {
   const trips = v.trips ?? []

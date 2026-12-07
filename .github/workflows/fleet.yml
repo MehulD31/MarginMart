@@ -6,7 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       minutes: { description: "how long to poll (default 57)", required: false, default: "" }
-concurrency: { group: fleet, cancel-in-progress: true }
+      backfill_days: { description: "one-off: load Euler's past trips for this many days, then stop (no polling)", required: false, default: "" }
+# a one-off backfill runs in its own slot so it never cancels the live poller
+concurrency: { group: "fleet-${{ github.event.inputs.backfill_days && 'backfill' || 'poll' }}", cancel-in-progress: true }
 permissions: { contents: read }
 jobs:
   poll:
@@ -22,6 +24,7 @@ jobs:
           EULER_USER: ${{ secrets.EULER_USER }}
           EULER_PASS: ${{ secrets.EULER_PASS }}
           RUN_MINUTES: ${{ github.event.inputs.minutes }}
+          BACKFILL_DAYS: ${{ github.event.inputs.backfill_days }}
           KD_BOT_TOKEN: ${{ secrets.KD_BOT_TOKEN }}
           KD_CHAT_ID: ${{ secrets.KD_CHAT_ID }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

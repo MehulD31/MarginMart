@@ -11,7 +11,17 @@ export interface Trip {
   idle_min: number | null; halt_min: number | null; overspeed_min: number | null; waypoints: Waypoint[]
 }
 export interface Plan { id: string; route: string; status: string; driver: string | null; loaded: number; sold: number; returned: number; bills: number; sales_paise: number; bill_shops: string[]
-  bill_list?: { shop: string; total_paise: number; located: boolean; at: string }[] }
+  bill_list?: { shop: string; total_paise: number; located: boolean; at: string }[]; route_ids?: string[]; trips?: number }
+export interface PlanRow { id: string; route: string; route_id: string; status: string; at: string; loaded: number; sold: number; bills: number; sales_paise: number }
+export interface RouteShop extends Shop { route_id: string }
+
+/** The route's shops (with a map location) the truck stopped at and the ones it did not, for the routes of the day's loading trips. */
+export function routeCoverage(ev: Event[], shops: RouteShop[], routeIds: string[]) {
+  const onRoute = shops.filter((s) => routeIds.includes(s.route_id))
+  const stopped = new Set(ev.flatMap((e) => (e.kind === 'stop' && e.place.kind === 'shop' && e.place.shopId ? [e.place.shopId] : [])))
+  return { total: onRoute.length, visited: onRoute.filter((s) => stopped.has(s.id)), missed: onRoute.filter((s) => !stopped.has(s.id)),
+    offRoute: [...stopped].filter((id) => !onRoute.some((s) => s.id === id)).length }
+}
 /** Euler's 6553.5 km is "no reading" (65535 / 10); a real range is ~150 km. */
 export const realRange = (km: number | null | undefined) => (km != null && km < 1000 ? km : null)
 export interface FleetVehicle {
@@ -19,7 +29,7 @@ export interface FleetVehicle {
   lat: number | null; lng: number | null; speed: number | null; soc: number | null; range_km: number | null; km_today: number | null; odo: number | null
   state: string | null; online: boolean | null; seen_at: string | null; updated_at: string
   batt_temp: number | null; motor_temp: number | null; ttfc_min: number | null; route_status: string | null; live_km: number | null
-  route: [number, number, string, number | null][]; trips: Trip[]; plan: Plan | null; week: { day: string; km: number; trips: number }[]
+  route: [number, number, string, number | null][]; trips: Trip[]; plan: Plan | null; plans?: PlanRow[]; week: { day: string; km: number; trips: number }[]
 }
 export interface Shop { id: string; name: string; lat: number; lng: number }
 export interface Place { kind: 'godown' | 'shop' | 'other'; name: string | null; shopId?: string; billed?: boolean; metres?: number }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dayReportLines, istDay, parseAnalytics, parseRvd, parseTrip, parseWaypoints } from './fleet.mjs'
+import { dayReportLines, istDay, parseAnalytics, parseRvd, parseTrip, parseWaypoints, stopAlerts } from './fleet.mjs'
 
 // shapes copied from the real Euler reply for Vehicle 1 on 7 Dec 2026 (scripts/fleet/probe.mjs)
 const trip = { trip_id: '388209986720763904', trip_ended: true, last_moved_at: 1796626873, imei: '866738083071272',
@@ -36,6 +36,32 @@ describe('fleet trips', () => {
   it('end-of-day overspeed comes from Euler minutes, not the waypoint flag', () => {
     const t1 = { ...parseTrip(trip), overspeed_min: 0 }
     expect(dayReportLines({ name: 'V', trips: [t1] })[1]).not.toContain('overspeed')
+  })
+  it('long stop away from shops and godown alerts once, near a shop or the godown does not', () => {
+    const godown = { lat: 21.23235, lng: 81.40525 }, shops = [{ lat: 21.2306, lng: 81.4339 }]
+    const noon = new Date('2026-12-07T06:30:00Z')                       // 12:00 IST
+    const row = (lat, lng) => ({ imei: '1', reg_no: 'CG07DJ1091', lat, lng, seen_at: noon.toISOString() })
+    const at35 = new Date(noon.getTime() + 35 * 60000)
+    // nowhere: alert after 35 min
+    let r = stopAlerts(null, row(21.2500, 81.3500), { shops, godown, label: 'Vehicle 1', now: noon })
+    expect(r.alerts).toEqual([])
+    r = stopAlerts(r.still, { ...row(21.25001, 81.35001), seen_at: at35.toISOString() }, { shops, godown, label: 'Vehicle 1', now: at35 })
+    expect(r.alerts.map((a) => a.job)).toEqual(['fleet-long-stop'])
+    expect(r.alerts[0].text).toContain('Vehicle 1 35 minute')
+    // at a shop or the godown: no alert
+    for (const p of [[21.23062, 81.43391], [21.23236, 81.40526]]) {
+      const a = stopAlerts(null, row(...p), { shops, godown, now: noon })
+      expect(stopAlerts(a.still, row(...p), { shops, godown, now: at35 }).alerts).toEqual([])
+    }
+    // night: nothing from here (night moves are alertsFor's job)
+    const night = new Date('2026-12-07T17:30:00Z')
+    expect(stopAlerts({ lat: 21.25, lng: 81.35, since: '2026-12-07T16:00:00Z' }, row(21.25, 81.35), { shops, godown, now: night }).alerts).toEqual([])
+  })
+  it('far from the godown alerts once a day', () => {
+    const godown = { lat: 21.23235, lng: 81.40525 }
+    const r = stopAlerts(null, { imei: '1', reg_no: 'X', lat: 21.25, lng: 81.70, seen_at: '2026-12-07T06:30:00Z' }, { godown, now: new Date('2026-12-07T06:30:00Z') })
+    expect(r.alerts.map((a) => [a.job, a.key])).toEqual([['fleet-far', '1:2026-12-07']])
+    expect(r.alerts[0].text).toContain('31 km door')
   })
   it("drops Euler's 6553.5 km 'no reading' range", () => {
     expect(parseRvd({ data: { distance: { range: 6553.5 }, imei: '1' } }).range_km).toBeNull()

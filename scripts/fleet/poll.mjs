@@ -3,11 +3,12 @@
 // start/stop/lock commands. Started every hour by pg_cron (/api/tick?mode=fleet -> .github/workflows/fleet.yml); runs ~57 minutes,
 // one reading a minute. Alerts (low battery, moving at night) go to the KD Telegram group once each (ops_log).
 import { db, env, tg } from '../scheme-bot/lib.mjs'
-import { alertsFor, dayReportLines, istDay, istMinutes, isNewPoint, movedEnough, parseAnalytics, parseRvd, parseTrip, parseWaypoints } from './fleet.mjs'
+import { alertsFor, dayReportLines, istDay, istMinutes, isNewPoint, movedEnough, parseAnalytics, parseRvd, parseTrip, parseWaypoints, stopAlerts } from './fleet.mjs'
 
 const B = 'https://shepherd.eulermotors.com/api/'
 const H = { client: 'web', 'Content-Type': 'application/json', Origin: 'https://shepherd.eulermotors.com' }
 const RUN_MIN = Number(process.env.RUN_MINUTES || 57), EVERY_S = Number(process.env.EVERY_SECONDS || 60)
+const BACKFILL_DAYS = Math.min(120, Number(process.env.BACKFILL_DAYS || 0))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const say = (text) => tg('sendMessage', { chat_id: env('KD_CHAT_ID'), text, disable_web_page_preview: true })
 const done = async (job, key) => (await db(`ops_log?job=eq.${job}&key=eq.${encodeURIComponent(key)}&select=job`)).length > 0
@@ -45,9 +46,11 @@ async function alertOnce(job, key, text) {
 
 /** Copy finished Euler trips of today (and yesterday, for trips that ended after midnight) into fleet_trip. A trip's route points
  * and idle/halt/overspeed minutes are read once, after it ended. Re-running only updates the same rows (trip_id is the key). */
-async function syncTrips(list) {
+async function syncTrips(list, onDay = null) {
   const now = new Date()
-  const from = new Date(`${istDay(new Date(now.getTime() - 86400000))}T00:00:00+05:30`).toISOString(), to = now.toISOString()
+  const from = onDay ? new Date(`${onDay}T00:00:00+05:30`).toISOString() : new Date(`${istDay(new Date(now.getTime() - 86400000))}T00:00:00+05:30`).toISOString()
+  const to = onDay ? new Date(`${onDay}T23:59:59+05:30`).toISOString() : now.toISOString()
+  let count = 0
   const have = new Map((await db(`fleet_trip?start_at=gte.${from}&select=trip_id,analytics_at`)).map((r) => [r.trip_id, r.analytics_at]))
   for (const v of list) {
     const j = await get('v5/get-trips', { vehicle_ids: `[${v.imei}]`, from, to, page_no: 0, limit: 100, reg_num: v.v_reg_num })
@@ -61,8 +64,10 @@ async function syncTrips(list) {
         Object.assign(row, parseAnalytics(an), { waypoints: parseWaypoints(wp), analytics_at: new Date().toISOString() })
       }
       await db('fleet_trip?on_conflict=trip_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(row) })
+      count++
     }
   }
+  return count
 }
 
 /** Once a day after 21:00 IST: one Telegram message with every truck's km, time, battery and sales per km. */
@@ -84,6 +89,18 @@ async function main() {
     await alertOnce('fleet-login-fail', today(), `⚠️ Euler (gaadi tracking) login fail: ${e.message}. Website pe live location update nahi hogi.`)
     throw e
   }
+  if (BACKFILL_DAYS > 0) {   // one-off: load Euler's past trips (gh workflow run fleet.yml -f backfill_days=90)
+    const list = (await get('user-vehicles')).vehicles ?? []
+    let n = 0
+    for (let d = BACKFILL_DAYS; d >= 1; d--) n += await syncTrips(list, istDay(new Date(Date.now() - d * 86400000)))
+    console.log(`backfill done: ${n} trips over ${BACKFILL_DAYS} days`)
+    await say(`🚚 Gaadi ki purani trips Euler se aa gayi: ${n} trips, pichhle ${BACKFILL_DAYS} din. Website → Live vehicles.`)
+    return
+  }
+  const shops = (await db('shop?active=eq.true&lat=not.is.null&select=lat,lng&limit=5000')).map((s) => ({ lat: Number(s.lat), lng: Number(s.lng) }))
+  const [st] = await db('settings?select=godown_lat,godown_lng&limit=1')
+  const godown = st?.godown_lat != null ? { lat: Number(st.godown_lat), lng: Number(st.godown_lng) } : null
+  const still = new Map()
   const end = Date.now() + RUN_MIN * 60000
   let list = [], listAt = 0, fails = 0, tripsAt = 0, tripFails = 0
   const seen = new Map((await db('fleet_vehicle?select=imei,seen_at')).map((r) => [r.imei, r.seen_at]))
@@ -109,6 +126,12 @@ async function main() {
         }
         const label = names.get(row.imei) ? `${names.get(row.imei)} (${row.reg_no})` : row.reg_no
         for (const a of alertsFor({ ...row, label })) await alertOnce(a.job, a.key, a.text)
+        // long stop away from every shop and the godown, or far from the godown (only trucks linked to one of ours)
+        if (names.get(row.imei)) {
+          const r = stopAlerts(still.get(row.imei), row, { shops, godown, label })
+          still.set(row.imei, r.still)
+          for (const a of r.alerts) await alertOnce(a.job, a.key, a.text)
+        }
       }
       // every 10 minutes: copy today's finished trips (and yesterday's late ones once in the morning) from Euler
       if (t0 - tripsAt > 10 * 60000) {
