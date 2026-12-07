@@ -1147,3 +1147,4 @@ dialog::backdrop { background: rgb(15 23 42 / 0.45); backdrop-filter: blur(3px);
 .fleet-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; align-items: end; height: 104px; }
 .fleet-week > div { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; height: 100%; }
 .fleet-week i { width: 70%; min-height: 2px; border-radius: 6px 6px 2px 2px; background: #22c55e; }
+.lg-line { width: 22px; height: 5px; border-radius: 3px; display: inline-block; vertical-align: middle; }

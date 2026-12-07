@@ -15,7 +15,8 @@ import { summary, timeline, type Event, type FleetVehicle, type Shop } from './f
 // Live vehicles (owner, 28 Nov 2026; trip report 7 Dec 2026). Live position from Euler every minute (scripts/fleet/poll.mjs),
 // Euler's own trips every 10 minutes (fleet_trip), and the loading trip of the same day (cases, bills, sales), in one view:
 // what an owner asks about a truck's day: how far, how long, where it stopped, which shops, battery, and ₹ per km.
-const TRIP_COLORS = ['#16a34a', '#2563eb', '#d97706', '#9333ea', '#0891b2', '#db2777']
+// trip lines never use the stop colours (green = shop billed, orange = shop no bill, grey = other), owner 7 Dec 2026
+const TRIP_COLORS = ['#2563eb', '#9333ea', '#0891b2', '#db2777', '#4f46e5', '#0f766e']
 const todayIST = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 const shift = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10)
 const time = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' }) : '—')
@@ -170,6 +171,11 @@ export default function FleetPage() {
 
         <DayMap v={sel} events={events} godown={fleet.data?.godown ?? null} />
         <div className="row cell-sub" style={{ gap: 14, flexWrap: 'wrap' }}>
+          {sel.trips.map((tr, i) => <span key={tr.id}><i className="lg-line" style={{ background: TRIP_COLORS[i % TRIP_COLORS.length] }} /> {t('fleet.tripN', { n: i + 1 })} · {time(tr.start_at)}</span>)}
+          {isToday && liveState(sel, now) === 'running' && <span><i className="lg-line" style={{ background: 'repeating-linear-gradient(90deg,#0f172a 0 5px,transparent 5px 9px)' }} /> {t('fleet.l.now')}</span>}
+        </div>
+        <div className="row cell-sub" style={{ gap: 14, flexWrap: 'wrap' }}>
+          <span className="cell-sub">{t('fleet.l.stops')}</span>
           <span><i className="lg-dot" style={{ background: '#16a34a' }} /> {t('fleet.l.billed')}</span>
           <span><i className="lg-dot" style={{ background: '#d97706' }} /> {t('fleet.l.noBill')}</span>
           <span><i className="lg-dot" style={{ background: '#64748b' }} /> {t('fleet.l.other')}</span>
