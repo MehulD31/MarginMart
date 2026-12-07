@@ -24,7 +24,7 @@ export type Event =
   | { kind: 'trip'; n: number; trip: Trip; min: number; avgKmh: number | null; socUsed: number | null }
   | { kind: 'stop'; parked: boolean; from: string; to: string; min: number; lat: number; lng: number; place: Place; addr: string | null }
 
-export const STOP_RADIUS_M = 60, STOP_MIN_MIN = 3, PARK_MIN_MIN = 2, SHOP_MATCH_M = 80, GODOWN_MATCH_M = 150
+export const STOP_RADIUS_M = 60, STOP_MIN_MIN = 3, PARK_MIN_MIN = 2, SHOP_MATCH_M = 80, GODOWN_MATCH_M = 150, MERGE_GAP_MIN = 10
 
 export function metres(aLat: number, aLng: number, bLat: number, bLng: number) {
   const R = 6371000, r = Math.PI / 180
@@ -76,7 +76,17 @@ export function timeline(v: Pick<FleetVehicle, 'trips' | 'plan'>, shops: Shop[],
     }
   })
   const at = (e: Event) => Date.parse(e.kind === 'trip' ? e.trip.start_at : e.from)
-  return ev.sort((a, b) => at(a) - at(b))
+  ev.sort((a, b) => at(a) - at(b))
+  // stops in a row at the same place (loading at the godown: engine on 7 min, 8 min, then parked) read as one stop
+  const key = (p: Place) => (p.kind === 'godown' ? 'godown' : p.kind === 'shop' ? `shop:${p.shopId}` : null)
+  const out: Event[] = []
+  for (const e of ev) {
+    const prev = out.at(-1)
+    if (e.kind === 'stop' && prev?.kind === 'stop' && key(e.place) && key(e.place) === key(prev.place) && mins(prev.to, e.from) <= MERGE_GAP_MIN) {
+      out[out.length - 1] = { ...prev, to: e.to, min: prev.min + e.min, parked: prev.parked || e.parked, addr: prev.addr ?? e.addr }
+    } else out.push(e)
+  }
+  return out
 }
 
 /** Numbers for the day. maxKmh comes from the minute readings (fleet_point), the rest from Euler trips. */

@@ -34,4 +34,14 @@ describe('fleet day', () => {
     expect(Math.round(s.stopMin)).toBe(42)          // 6 min at the shop + 36 min parked
     expect(Math.round(s.salesPerKm! / 100)).toBe(973)
   })
+  it('merges stops in a row at the godown into one', () => {
+    const t1 = trip('a', '2026-12-07T08:00:00Z', '2026-12-07T08:20:00Z', { waypoints: [
+      wp(0, 21.23235, 81.40525), wp(7, 21.23236, 81.40526), wp(9, 21.2400, 81.4200), wp(11, 21.23235, 81.40525), wp(19, 21.23236, 81.40524)] })
+    const t2 = trip('b', '2026-12-07T09:30:00Z', '2026-12-07T10:00:00Z')
+    const ev = timeline({ trips: [t1, t2], plan: null }, shops, godown)
+    expect(ev.map((e) => e.kind === 'trip' ? `trip${e.n}` : `stop:${e.place.kind}`)).toEqual(['trip1', 'stop:godown', 'trip2'])
+    const g = ev[1] as Extract<typeof ev[number], { kind: 'stop' }>
+    expect(g.parked).toBe(true)
+    expect(Math.round(g.min)).toBe(7 + 8 + 70)     // engine-on 7 + 8 min, then parked 08:20 -> 09:30
+  })
 })

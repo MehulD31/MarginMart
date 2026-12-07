@@ -33,6 +33,10 @@ describe('fleet trips', () => {
     const r = parseRvd({ data: { battery: { soc: 33, ttfc: 230 }, distance: { live: 14.39, today: 41.27 }, temperature: { battery: 30, motor: 62 }, status: { route: 'En Route' }, imei: '1' } })
     expect(r).toMatchObject({ batt_temp: 30, motor_temp: 62, ttfc_min: 230, route_status: 'En Route', live_km: 14.39 })
   })
+  it('end-of-day overspeed comes from Euler minutes, not the waypoint flag', () => {
+    const t1 = { ...parseTrip(trip), overspeed_min: 0 }
+    expect(dayReportLines({ name: 'V', trips: [t1] })[1]).not.toContain('overspeed')
+  })
   it('IST day of a late-evening UTC time', () => { expect(istDay('2026-12-07T19:00:00Z')).toBe('2026-12-08') })
   it('end-of-day lines: km, time, battery, sales per km', () => {
     const t1 = parseTrip(trip), t2 = { ...t1, km: 20.72, soc_start: 64, soc_end: 47, start_at: '2026-12-07T07:38:14Z', end_at: '2026-12-07T09:46:54Z', overspeed_min: 5 }

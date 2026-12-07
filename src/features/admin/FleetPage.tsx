@@ -71,12 +71,12 @@ function DayMap({ v, events, godown }: { v: FleetVehicle; events: Event[]; godow
     g.clearLayers()
     const pts: L.LatLngExpression[] = []
     const pin = (html: string) => L.divIcon({ className: 'fleet-pin', iconSize: [0, 0], html: `<div style="transform:translate(-50%,-50%)">${html}</div>` })
-    // each trip in its own colour; overspeed minutes in red
+    // each trip in its own colour
     v.trips.forEach((t, i) => {
       const line = t.waypoints.map((w) => [w[1], w[2]] as [number, number])
       if (line.length > 1) {
+        // (Euler's 4th waypoint value is set on almost every point even with 0 overspeed minutes, so it is not drawn as overspeed)
         L.polyline(line, { color: TRIP_COLORS[i % TRIP_COLORS.length], weight: 5, opacity: 0.8 }).addTo(g)
-        t.waypoints.forEach((w, k) => { if (w[3] && k > 0) L.polyline([[t.waypoints[k - 1][1], t.waypoints[k - 1][2]], [w[1], w[2]]], { color: '#dc2626', weight: 6 }).addTo(g) })
         line.forEach((p) => pts.push(p))
       }
     })
@@ -114,7 +114,8 @@ export default function FleetPage() {
   const [msg, setMsg] = useState<Msg>(null)
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { const i = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(i) }, [])
-  const list = useMemo(() => fleet.data?.vehicles ?? [], [fleet.data])
+  // trucks linked to our vehicles first (Vehicle 1, 2, 3), GPS units not linked yet after
+  const list = useMemo(() => [...(fleet.data?.vehicles ?? [])].sort((a, b) => Number(!a.vehicle) - Number(!b.vehicle) || (a.vehicle ?? a.reg_no).localeCompare(b.vehicle ?? b.reg_no)), [fleet.data])
   // first truck that moved this day, else the first one
   const sel = list.find((v) => v.imei === pick) ?? list.find((v) => v.trips.length) ?? list[0]
   const events = useMemo(() => (sel ? timeline(sel, shops.data ?? [], fleet.data?.godown ?? null) : []), [sel, shops.data, fleet.data])
@@ -172,7 +173,6 @@ export default function FleetPage() {
           <span><i className="lg-dot" style={{ background: '#16a34a' }} /> {t('fleet.l.billed')}</span>
           <span><i className="lg-dot" style={{ background: '#d97706' }} /> {t('fleet.l.noBill')}</span>
           <span><i className="lg-dot" style={{ background: '#64748b' }} /> {t('fleet.l.other')}</span>
-          <span><i className="lg-dot" style={{ background: '#dc2626' }} /> {t('fleet.l.overspeed')}</span>
           <span>🏠 {t('fleet.godown')}</span>
         </div>
 
@@ -266,7 +266,8 @@ function Timeline({ events, v, isToday, now }: { events: Event[]; v: FleetVehicl
                 {e.place.kind === 'shop' && <span className={`badge ${e.place.billed ? 'badge-green' : 'badge-amber'}`} style={{ marginLeft: 6 }}>{t(e.place.billed ? 'fleet.billed' : 'fleet.noBill')}</span>}</span>
               <span className="cell-sub num">{hm(e.min)}</span>
             </div>
-            <div className="cell-sub">{time(e.from)} – {time(e.to)} · {t(e.parked ? 'fleet.parked' : 'fleet.stopEngineOn')}</div>
+            <div className="cell-sub">{time(e.from)} – {time(e.to)} · {t(e.parked ? 'fleet.parked' : 'fleet.stopEngineOn')}
+              {e.place.kind !== 'godown' && <> · <a href={`https://maps.google.com/?q=${e.lat},${e.lng}`} target="_blank" rel="noreferrer">{t('fleet.map')}</a></>}</div>
           </li>)
       })}
         {isToday && liveState(v, now) === 'running' && <li className="tl-trip" style={{ borderColor: '#0f172a', borderStyle: 'dashed' }}><b><Zap size={15} aria-hidden="true" style={{ verticalAlign: '-2px' }} /> {t('fleet.onTrip', { n: km1(v.live_km) })}</b></li>}
