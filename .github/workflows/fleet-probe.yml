@@ -1,0 +1,27 @@
+name: fleet-probe
+# READ-ONLY look at Euler's trip / charging data for one vehicle and day (scripts/fleet/probe.mjs). Started by hand / an agent:
+#   gh workflow run fleet-probe.yml -f reg=CG07DJ1091 [-f day=YYYY-MM-DD]   then   gh run download <id> -n fleet-probe
+on:
+  workflow_dispatch:
+    inputs:
+      reg: { description: "registration number", required: false, default: "CG07DJ1091" }
+      day: { description: "YYYY-MM-DD (default today IST)", required: false, default: "" }
+permissions: { contents: read }
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: "scripts/fleet\nscripts/scheme-bot/lib.mjs", sparse-checkout-cone-mode: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Probe
+        env:
+          EULER_USER: ${{ secrets.EULER_USER }}
+          EULER_PASS: ${{ secrets.EULER_PASS }}
+          REG: ${{ github.event.inputs.reg }}
+          DAY: ${{ github.event.inputs.day }}
+        run: node scripts/fleet/probe.mjs
+      - uses: actions/upload-artifact@v4
+        with: { name: fleet-probe, path: probe.json, retention-days: 3, if-no-files-found: error }
