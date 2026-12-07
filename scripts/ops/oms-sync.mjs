@@ -4,6 +4,24 @@
 import { OmsBusy, omsLogin, omsSession, omsSnapshot, omsItems, matchSku, priceChanges, orderEvents, omsReport, orderRows, invoiceLines, withGst, orderLines, specialNews, orderChangeNews, targetRows, targetNews, unbookedInvoices } from './oms.mjs'
 import { item } from './format.mjs'
 
+/** Pepsi bills from this day on are booked into Purchases automatically (the day the account moved to K.D. Foods). */
+export const AUTO_BOOK_FROM = '2026-12-02'
+/** Telegram text for one auto-booked bill (or why it could not be booked). b = oms_book_invoice result. */
+export function bookedText(b, lines) {
+  const no = esc(b.invoice_no)
+  const missing = (b.missing ?? []).map((m) => `▸ ${esc(m.description)}: ${m.qty} peti`)
+  if (b.status === 'booked') {
+    return [`✅ <b>Pepsi bill ${no}</b> Purchases me apne aap add ho gaya${b.on ? ` (${b.on})` : ''}`,
+      `${b.cases} peti · <b>${rs(b.total_paise)}</b> GST ke saath · stock badh gaya`,
+      ...(missing.length ? ['⚠️ Ye items catalogue me nahi mile, inka stock nahi badha (Catalogue me item jodo, phir Purchases me edit karo):', ...missing] : [])].join('\n')
+  }
+  if (b.status === 'nothing_matched') {
+    return [`⚠️ <b>Pepsi bill ${no}</b> add nahi hua: koi bhi item catalogue me nahi mila.`, ...missing, '→ Purchases me haath se entry karo.'].join('\n')
+  }
+  const ls = (lines ?? []).filter((l) => l.invoice_no === b.invoice_no)
+  return [`⚠️ <b>Pepsi bill ${no}</b> apne aap add nahi hua${b.error ? `: ${esc(b.error)}` : ''}.`,
+    ls.length ? `${ls.reduce((a, l) => a + l.qty, 0)} peti` : '', '→ Website pe Purchases me haath se entry karo.'].filter(Boolean).join('\n')
+}
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const rs = (p) => '₹' + Math.round(Number(p ?? 0) / 100).toLocaleString('en-IN')
 
@@ -87,8 +105,15 @@ export async function syncOms({ db, say, env, quick = false }) {
     const oldLines = await db('oms_order_line?select=order_no,sku_code,kind,allocated,invoiced&limit=5000')
     const specials = oldLines.length ? specialNews(new Map(oldLines.map((l) => [`${l.order_no}|${l.sku_code}|${l.kind}`, Number(l.invoiced) || Number(l.allocated) || 0])), olines) : []   // first import: no announcements
     if (olines.length) await db('oms_order_line?on_conflict=order_no,sku_code,kind', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(olines.map((l) => ({ ...l, updated_at: now }))) })
-    const purchases = (await db(`purchase?purchase_date=gte.${from}&select=invoice_no,purchase_date,purchase_line(qty)`)).map((p) => ({ ...p, cases: (p.purchase_line ?? []).reduce((a, l) => a + l.qty, 0) }))
-    const unbooked = unbookedInvoices(lines, purchases)
+    const loadPurchases = async () => (await db(`purchase?purchase_date=gte.${from}&select=invoice_no,purchase_date,purchase_line(qty)`)).map((p) => ({ ...p, cases: (p.purchase_line ?? []).reduce((a, l) => a + l.qty, 0) }))
+    // 3d. Pepsi bills go into Purchases by themselves (owner, 7 Dec 2026). Only bills from the K.D. Foods switch on (2 Dec 2026):
+    // older ones were typed in by hand under other numbers. The database never books one bill twice.
+    const booked = []
+    for (const x of unbookedInvoices(lines, await loadPurchases()).filter((x) => x.on && x.on >= AUTO_BOOK_FROM)) {
+      try { booked.push(await db('rpc/oms_book_invoice', { method: 'POST', body: JSON.stringify({ p_invoice_no: x.invoice_no }) })) }
+      catch (e) { booked.push({ status: 'error', invoice_no: x.invoice_no, error: String(e.message).slice(0, 160) }) }
+    }
+    const unbooked = unbookedInvoices(lines, await loadPurchases())
     await db('oms_state?id=eq.1', { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ unbooked }) })
     const firstRun = oldOrders.size === 0 && knownInv.size === 0       // don't announce history on the very first import
     const orderNews = firstRun ? [] : orderChangeNews(oldOrders, ords, olines)
@@ -106,7 +131,12 @@ export async function syncOms({ db, say, env, quick = false }) {
         ...o.items.map((i) => `▸ ${KIND[i.kind]}: ${esc(i.description)}: <b>${i.qty}</b> peti`),
         '<i>Near Expiry peti aate hi expiry check karo aur pehle becho. Specific MRP ka MRP/rate alag ho sakta hai, purchase me dhyan se likho.</i>'].join('\n'), { parse_mode: 'HTML' })
     }
-    for (const no of newInv) {
+    for (const b of booked) {
+      if (b.status === 'exists') continue
+      await say(bookedText(b, lines), { parse_mode: 'HTML' })
+    }
+    const bookedNos = new Set(booked.map((b) => b.invoice_no))
+    for (const no of newInv.filter((n) => !bookedNos.has(n))) {
       const ls = lines.filter((l) => l.invoice_no === no)
       await say([`🧾 <b>Pepsi invoice ${esc(no)}</b> · ${ls[0]?.invoiced_on ?? ''}`, `${ls.reduce((a, l) => a + l.qty, 0)} peti · ${rs(ls.reduce((a, l) => a + l.value_paise, 0))} GST se pehle${ls.every((l) => l.incl_gst_paise != null) ? ` · <b>${rs(ls.reduce((a, l) => a + l.incl_gst_paise, 0))}</b> GST ke saath` : ''}`,
         ...ls.slice(0, 25).map((l) => `▸ ${esc(l.description)}: ${l.qty}`), '→ Maal aate hi website pe Purchases me ye invoice entry karo (Pepsi portal page pe bhi dikhega).'].join('\n'), { parse_mode: 'HTML' })
@@ -124,7 +154,7 @@ export async function syncOms({ db, say, env, quick = false }) {
         e.value ? `Value: ${rs(e.value * 100)}` : '', e.qty ? `Qty: ${e.qty} peti` : '', e.invoice ? `Invoice: ${esc(e.invoice)}` : '',
         e.kind === 'invoiced' ? '→ Maal aate hi Purchases me ye invoice entry karo.' : ''].filter(Boolean).join('\n'), { parse_mode: 'HTML' })
     }
-    console.log(`oms sync ok: ${items.length} skus, ${maps.length} mapped, ${changes.length} price changes, ${events.length} order events, credit ${credit}, ${ords.length} orders, ${lines.length} invoice lines, ${unbooked.length} unbooked, ${orderNews.length + newInv.length + specials.length} news (${specials.length} special)`)
+    console.log(`oms sync ok: ${items.length} skus, ${maps.length} mapped, ${changes.length} price changes, ${events.length} order events, credit ${credit}, ${ords.length} orders, ${lines.length} invoice lines, ${unbooked.length} unbooked, ${booked.filter((b) => b.status === 'booked').length} auto-booked (${booked.filter((b) => b.status !== 'booked' && b.status !== 'exists').length} not), ${orderNews.length + newInv.length + specials.length} news (${specials.length} special)`)
     return { items, maps, changes, events, credit, node: snap.node, unbooked }
   } catch (e) {
     if (e instanceof OmsBusy) { console.log('oms sync skipped:', e.message); return null }   // somebody is on the portal: not a failure, nothing logged out, try again later
