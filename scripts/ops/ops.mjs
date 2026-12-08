@@ -3,6 +3,7 @@
 //   MODE=night     21:30 IST  day's sales/cases/cash/margin + closing check (truck not closed, cash short/not received) + company money held by partners + a tip
 //   MODE=weekly    Mon 09:00  last 7 days vs the week before, best items, biggest dues, sleeping shops
 //   MODE=events    every ~10 min  new join request, new shop order, item out of stock, partner holding company money 7+ days, website down (each alerted once)
+//                  Runs on the Oracle server (scripts/server/events.mjs, every 2 min when there is activity), not on GitHub.
 //   MODE=month     1st 09:30  last month's sales register + payments (with 'paid into') as a CSV file for the accountant
 //   MODE=watchdog  10:00 + 23:00  re-sends a missing report, backup, bot webhook, failed runs, website, free-tier size
 //   MODE=social    19:30 IST  next approved scheme poster -> Telegram channel (if set) and Facebook + Instagram (if connected)
@@ -319,13 +320,14 @@ async function watchdog() {
       await mark('size-alert', today)
     }
   } catch (e) { alerts.push(`database check fail: ${e.message.slice(0, 100)}`) }
-  // 6a. live vehicle tracking (fleet.yml every hour): readings older than 90 min = poller stopped -> start it once, alert once a day
+  // 6a. live vehicle tracking (Oracle server kd-fleet.service; its own watchdog restarts it within 10 min). Readings older than
+  // 90 min = the server could not fix it -> run the GitHub poller once as a fallback, alert once a day
   try {
     const [f] = await db('fleet_vehicle?select=updated_at&order=updated_at.desc&limit=1')
     if (f && Date.now() - Date.parse(f.updated_at) > 90 * 60000) {
       try { await gh('actions/workflows/fleet.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main' }) }) } catch (e) { console.log('fleet restart', e.message) }
       if (!(await done('fleet-stale', today))) {
-        alerts.push(`Gaadi tracking ${istTime(f.updated_at)} se update nahi hui. Poller dobara chalu kiya.`)
+        alerts.push(`Gaadi tracking ${istTime(f.updated_at)} se update nahi hui (Oracle server ka poller ruka). GitHub pe 1 ghante ke liye backup poller chalu kiya.`)
         await mark('fleet-stale', today)
       }
     }
@@ -344,14 +346,17 @@ async function watchdog() {
       }
     }
   } catch (e) { console.log('oms check', e.message) }
-  // 7. the event poller itself is alive (a run in the last 3 h)
+  // 7. the Oracle server is alive (8 Dec 2026: the 10-min events check and the fleet poller run there, scripts/server/).
+  // Its 2-minute events tick and its own 10-minute watchdog write heartbeats; both older than 30 min = server down.
   try {
-    const runs = (await gh('actions/workflows/ops.yml/runs?per_page=30')).workflow_runs ?? []
-    const sched = runs.filter((r) => r.event === 'schedule')
-    const recent = sched.some((r) => Date.now() - Date.parse(r.created_at) < 3 * 3600e3)
-    // no scheduled run at all yet = the schedule is new (GitHub can take a while to start it), not dead
-    if (sched.length && !recent && !(await done('poller-dead', today))) { alerts.push('10-min check 3 ghante se nahi chala (GitHub schedule ruk gaya?)'); await mark('poller-dead', today) }
-  } catch (e) { console.log('poller check', e.message) }
+    const beats = await db('ops_log?job=eq.server-heartbeat&key=in.(events-tick,watchdog)&select=key,detail')
+    const age = (k) => { const b = beats.find((x) => x.key === k); return b?.detail?.at ? (Date.now() - Date.parse(b.detail.at)) / 60000 : Infinity }
+    if (Math.min(age('events-tick'), age('watchdog')) > 30 && !(await done('server-dead', today))) {
+      alerts.push(`Oracle server se ${Number.isFinite(age('watchdog')) ? Math.round(age('watchdog')) + ' minute' : 'kabhi'} se heartbeat nahi aayi: 10-min check aur gaadi tracking ruk gaye honge. Server check karo (ssh jobbot, systemctl status kd-*).`)
+      await mark('server-dead', today)
+      try { await gh('actions/workflows/ops.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { mode: 'events' } }) }) } catch (e) { console.log('events fallback', e.message) }
+    }
+  } catch (e) { console.log('server check', e.message) }
   // 8. the 19:30 post: an approved post still queued late at night means the evening trigger missed: post it now, once, and say so
   try {
     const queued = await db('social_post?status=eq.queued&select=id,kind&limit=1')

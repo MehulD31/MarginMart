@@ -1,0 +1,2 @@
+# server scripts and units run on Linux
+scripts/server/** text eol=lf

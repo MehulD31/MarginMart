@@ -1,0 +1,8 @@
+[Unit]
+Description=KD Foods: pull the latest code from GitHub main (scripts/server/pull.sh)
+
+[Service]
+Type=oneshot
+User=ubuntu
+ExecStart=/bin/bash /home/ubuntu/kd/repo/scripts/server/pull.sh
+TimeoutStartSec=3min

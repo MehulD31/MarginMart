@@ -1,0 +1,12 @@
+[Unit]
+Description=KD Foods events check (new orders, join requests, stock-outs, site down), scripts/server/events.mjs
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/kd/repo
+EnvironmentFile=/home/ubuntu/kd/.env
+ExecStart=/usr/bin/node scripts/server/events.mjs
+TimeoutStartSec=8min
+MemoryMax=400M
+CPUQuota=60%

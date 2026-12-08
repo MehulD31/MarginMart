@@ -1,0 +1,19 @@
+[Unit]
+Description=KD Foods live vehicle poller (Euler -> Supabase), scripts/fleet/poll.mjs
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/kd/repo
+EnvironmentFile=/home/ubuntu/kd/.env
+# one run polls for 60 minutes, then exits and systemd starts a fresh one (reloads shops and godown every hour)
+Environment=RUN_MINUTES=60
+ExecStart=/usr/bin/node scripts/fleet/poll.mjs
+Restart=always
+RestartSec=5
+MemoryMax=400M
+CPUQuota=40%
+
+[Install]
+WantedBy=multi-user.target
