@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dayText, rs, smartText, weekText } from './report.mjs'
+import { dayText, rs, smartText, stockText, weekText } from './report.mjs'
 
 const empty = { day: '2026-11-08', counter: { bills: 0, cases: 0, total_paise: 0, cash_paise: 0, upi_paise: 0, margin_paise: 0, below_cost_lines: 0 },
   route: { bills: 0, cases: 0, total_paise: 0 }, collected: { cash_paise: 0, upi_paise: 0 }, top_items: [], trucks: [], open_orders_tomorrow: 0 }
@@ -63,4 +63,18 @@ describe('smartText', () => {
     expect(text).toContain('Supela')
   })
   it('says nothing when there are no bills', () => { expect(smartText({ kpi: { all: { bills: 0 } } })).toBeNull() })
+})
+
+describe('stock value (weekly)', () => {
+  const totals = { bought_paise: 209429247, bought_cases: 6116, sold_cost_paise: 135670936, sold_cases: 3495.08, truck_paise: 9559257, truck_cases: 288.5,
+    left_paise: 64453489, left_cases: 2338.42, gap_cases: 0, gap_paise: 16802 }
+  it('bought, sold, on trucks, left, and old open trips (9 Dec numbers)', () => {
+    const text = stockText({ totals, today: '2026-12-09', open_trips: [{ date: '2026-12-08', vehicle: 'Vehicle 2' }, { date: '2026-12-09', vehicle: 'Vehicle 1' }] })
+    expect(text).toContain('Khareeda: ₹20,94,292.47 (6116 peti)')
+    expect(text).toContain('Godown me bacha: ₹6,44,534.89 (2338.4 peti)')
+    expect(text).toContain('Har peti ka hisaab mil gaya')
+    expect(text).toContain('1 purani trip close nahi hui: 8 Dec Vehicle 2')
+  })
+  it('flags a gap', () => { expect(stockText({ totals: { ...totals, gap_cases: 12, gap_paise: 600000 } })).toContain('12 peti (₹6,000) ka hisaab nahi mila') })
+  it('nothing before the first purchase', () => { expect(stockText({ totals: { bought_paise: 0 } })).toBeNull() })
 })

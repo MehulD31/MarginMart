@@ -342,6 +342,7 @@ export default function SalesReportPage() {
           </button>
           <button type="button" onClick={pdf} disabled={!r} data-testid="srep-pdf"><FileDown size={18} aria-hidden="true" /> {t('srep.pdf')}</button>
         </>} />
+      <StockValueCard today={today} />
       <div className="segmented" role="tablist" aria-label={t('srep.period')} style={{ flexWrap: 'wrap' }}>
         {KINDS.map((k) => <button key={k} type="button" role="tab" className="btn-sm" aria-selected={kind === k} onClick={() => setKind(k)}>{t(`srep.k.${k}`)}</button>)}
       </div>
@@ -496,6 +497,64 @@ export default function SalesReportPage() {
       </>}
     </section>
   )
+}
+
+// Stock value (owner, 9 Dec 2026): bought till now, sold, on the trucks, left in the godown, at buying price. All time, so it
+// does not follow the period tabs. Worked out by the stock_value() RPC (supabase/migrations/20261209000100_stock_value.sql).
+interface StockValueTotals {
+  bought_cases: number; bought_paise: number; adjusted_cases: number; adjusted_paise: number
+  sold_cases: number; sold_cost_paise: number; sold_sell_paise: number; truck_cases: number; truck_paise: number
+  left_cases: number; left_paise: number; gap_cases: number; gap_paise: number
+}
+interface StockValue {
+  first_purchase: string | null; purchases: number; discount_paise: number; totals: StockValueTotals
+  open_trips: { date: string; vehicle: string | null; route: string | null; cases: number; paise: number }[]
+  by_item: { item: string; brand: string; bought_cases: number; bought_paise: number; sold_cases: number; sold_cost_paise: number; truck_cases: number;
+    left_cases: number; left_paise: number; gap_cases: number }[]
+}
+const cs = (n: number | string) => Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })
+
+function StockValueCard({ today }: { today: string }) {
+  const { t } = useTranslation()
+  const sv = useQuery({ queryKey: ['stock_value'], refetchInterval: 120_000, queryFn: () => must<StockValue>(supabase.rpc('stock_value')) })
+  if (sv.isError) return <Alert msg={{ kind: 'error', text: t('srep.sv.error') }} />
+  if (!sv.data) return sv.isLoading ? <Skeleton rows={3} /> : null
+  const d = sv.data, x = d.totals
+  const sell = Number(x.sold_sell_paise) - Number(d.discount_paise)
+  const gapCases = Number(x.gap_cases)
+  return (
+    <div className="card stack" style={{ gap: 10 }} data-testid="srep-stock">
+      <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <h2 style={{ margin: 0, fontSize: 17 }}>{t('srep.sv.title')}</h2>
+        <span className="cell-sub">{t('srep.sv.sub', { d: d.first_purchase ? niceDate(d.first_purchase) : '—', n: d.purchases })}</span>
+      </div>
+      <div className="stats">
+        <Stat l={t('srep.sv.bought')} v={rupees(x.bought_paise)} s={t('srep.sv.cases', { n: cs(x.bought_cases) })} />
+        <Stat l={t('srep.sv.sold')} v={rupees(x.sold_cost_paise)} s={t('srep.sv.soldSub', { n: cs(x.sold_cases), s: rupees(sell), m: rupees(sell - Number(x.sold_cost_paise)) })} />
+        <Stat l={t('srep.sv.trucks')} v={rupees(x.truck_paise)} s={t('srep.sv.trucksSub', { n: cs(x.truck_cases), t: d.open_trips.length })} />
+        <Stat l={t('srep.sv.left')} v={rupees(x.left_paise)} s={t('srep.sv.cases', { n: cs(x.left_cases) })} />
+        <Stat l={t('srep.sv.gap')} v={t('srep.sv.cases', { n: cs(gapCases) })} s={Math.abs(gapCases) < 0.5 ? t('srep.sv.gapOk') : t('srep.sv.gapBad', { v: rupees(x.gap_paise) })} />
+      </div>
+      <p className="cell-sub" style={{ margin: 0 }}>{t('srep.sv.how', { a: cs(x.adjusted_cases) })}</p>
+      {/* a trip from an earlier day still open holds its cases "on the truck" until the manager closes it */}
+      {d.open_trips.some((o) => o.date < today) && (
+        <div className="cell-sub text-warn" data-testid="srep-open-trips">{t('srep.sv.openOld')}: {d.open_trips.filter((o) => o.date < today)
+          .map((o) => `${niceDate(o.date)} ${o.vehicle ?? ''} (${cs(o.cases)} ${t('srep.casesShort')}, ${rupees(o.paise)})`).join(' · ')}</div>)}
+      <details>
+        <summary style={{ cursor: 'pointer' }}>{t('srep.sv.byItem', { n: d.by_item.length })}</summary>
+        <div className="table-wrap table-scroll"><table className="dense table-stack" data-testid="srep-stock-items">
+          <thead><tr><th scope="col">{t('srep.item')}</th><th scope="col" className="num">{t('srep.sv.bought')}</th><th scope="col" className="num">{t('srep.sv.sold')}</th>
+            <th scope="col" className="num">{t('srep.sv.trucksShort')}</th><th scope="col" className="num">{t('srep.sv.left')}</th><th scope="col" className="num">{t('srep.sv.gapShort')}</th></tr></thead>
+          <tbody>{d.by_item.map((i) => (
+            <tr key={i.item}><td className="lead"><b>{itemName(i.item)}</b><div className="cell-sub">{i.brand}</div></td>
+              <td className="num" data-label={t('srep.sv.bought')}>{cs(i.bought_cases)}<div className="cell-sub">{rupees(i.bought_paise)}</div></td>
+              <td className="num" data-label={t('srep.sv.sold')}>{cs(i.sold_cases)}<div className="cell-sub">{rupees(i.sold_cost_paise)}</div></td>
+              <td className="num" data-label={t('srep.sv.trucksShort')}>{Number(i.truck_cases) ? cs(i.truck_cases) : '—'}</td>
+              <td className="num" data-label={t('srep.sv.left')}>{cs(i.left_cases)}<div className="cell-sub">{rupees(i.left_paise)}</div></td>
+              <td className="num" data-label={t('srep.sv.gapShort')} style={{ color: Math.abs(Number(i.gap_cases)) >= 0.5 ? '#dc2626' : undefined }}>{Math.abs(Number(i.gap_cases)) >= 0.01 ? cs(i.gap_cases) : '—'}</td></tr>))}</tbody>
+        </table></div>
+      </details>
+    </div>)
 }
 
 function Stat({ l, v, s }: { l: string; v: string; s?: string }) {

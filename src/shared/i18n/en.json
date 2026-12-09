@@ -1852,6 +1852,7 @@
     "n": { "title": "Trucks without GPS today", "line": "loaded {{l}} · sold {{s}} · {{r}}", "hint": "A rented truck, or a GPS not linked to the truck yet (Link GPS to trucks, below)." }, "week": "Last 7 days (km)", "setup": "Link GPS to trucks"
   },
   "srep": {
+    "sv": {"title":"Stock value till now (at buying price)","sub":"since {{d}} · {{n}} purchase bills","bought":"Bought","sold":"Sold","trucks":"On trucks","trucksShort":"On trucks","left":"Left in godown","gap":"Not accounted","gapShort":"Gap","cases":"{{n}} cases","soldSub":"{{n}} cases · sold for {{s}} · margin {{m}}","trucksSub":"{{n}} cases · {{t}} trips not closed","gapOk":"every case matches a bill, a truck or the godown","gapBad":"worth {{v}}: breakage, a missing parchi or a purchase not in stock","how":"Bought = purchase bills. Sold = counter and truck bills at the bill's buy price. On trucks = loading trips not closed (loaded − sold − returned). Left = godown stock × average buy price. Not accounted = bought + stock count corrections ({{a}} cases) − sold − on trucks − left.","openOld":"Trips from earlier days still not closed, their cases count as \"on trucks\" until closed","byItem":"Item by item ({{n}})","error":"Could not load the stock value."},
     "title": "Sales report",
     "sub": "Everything sold: items, cases, amount, shops and days. Live, any period. Download as PDF to share.",
     "pdf": "Download PDF",

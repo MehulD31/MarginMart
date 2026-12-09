@@ -12,7 +12,7 @@
 import { askJson, db, env, rs, say, tg, todayIST, addDays } from '../scheme-bot/lib.mjs'
 import { syncOms } from './oms-sync.mjs'
 import { idleLowText, item, monthRange, reorderCard, reorderText, remindText, toCsv, truckLoad, waLink } from './format.mjs'
-import { dayText, weekText, smartText } from './report.mjs'
+import { dayText, weekText, smartText, stockText } from './report.mjs'
 import { PHONE, RATE_PUBLIC, dmReply, needsAutoReply, rateDm, wantsRate, waShare } from './media.mjs'
 import { describe, esc, groupRows, split as splitLines, windowOf } from './activity.mjs'
 import * as ADS from './ads.mjs'
@@ -140,7 +140,9 @@ async function weekly() {
   if (await done('weekly', today)) return console.log('weekly already sent')
   const [w, sleeping] = await Promise.all([rpc('ops_weekly', { p_end: addDays(today, -1) }), rpc('ops_sleeping', { p_days: 10 })])
   const { text, cases } = weekText(w, sleeping, waLink)
-  await say(text)
+  let stock = null
+  try { stock = stockText({ ...(await rpc('stock_value', {})), today }) } catch (e) { console.log('stock value failed', e.message) }
+  await say(stock ? text + '\n' + stock : text)
   try { await audience() } catch (e) { console.log('audience failed', e.message) }
   try { await gh('actions/workflows/report.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { period: 'lastweek' } }) }) } catch (e) { console.log('report pdf dispatch', e.message) }
   await mark('weekly', today, { cases })

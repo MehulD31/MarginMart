@@ -66,6 +66,22 @@ export function weekText(w, sleeping = [], waLink = () => null) {
   return { text: L.join('\n'), cases }
 }
 
+/** Stock value till now (weekly report), from the stock_value() RPC. At buying price; owner 9 Dec 2026. */
+export function stockText(sv) {
+  const x = sv?.totals
+  if (!x || !n(x.bought_paise)) return null
+  const c = (v) => Math.round(n(v) * 10) / 10
+  const L = ['', '🏬 Stock ka hisaab (ab tak, khareed bhaav pe)',
+    `• Khareeda: ${rs(x.bought_paise)} (${c(x.bought_cases)} peti)`,
+    `• Bika: ${rs(x.sold_cost_paise)} (${c(x.sold_cases)} peti)`,
+    `• Gaadiyon pe: ${rs(x.truck_paise)} (${c(x.truck_cases)} peti)`,
+    `• Godown me bacha: ${rs(x.left_paise)} (${c(x.left_cases)} peti)`]
+  L.push(Math.abs(n(x.gap_cases)) < 0.5 ? '✅ Har peti ka hisaab mil gaya' : `⚠️ ${c(x.gap_cases)} peti (${rs(x.gap_paise)}) ka hisaab nahi mila. Sales report → Stock value dekho.`)
+  const old = (sv.open_trips ?? []).filter((o) => o.date < (sv.today ?? ''))
+  if (old.length) L.push(`🚚 ${old.length} purani trip close nahi hui: ${old.map((o) => `${hi(o.date)} ${o.vehicle ?? ''}`.trim()).join(', ')}`)
+  return L.join('\n')
+}
+
 /** Morning "smart" block from insights.analyze(): who to call with their usual order, items running out, untapped shops. */
 export function smartText(a, waLink = () => null) {
   if (!a?.kpi?.all?.bills) return null
