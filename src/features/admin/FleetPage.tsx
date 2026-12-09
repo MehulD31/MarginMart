@@ -46,6 +46,13 @@ function liveState(v: FleetVehicle, now: number) {
   if (v.state && /run/i.test(v.state)) return fresh ? 'running' : 'parked'
   return /sleep/i.test(v.state ?? '') ? 'sleep' : v.online === false ? 'offline' : 'parked'
 }
+/** A stop's shop name. Only a billed shop is named as visited; an unbilled one is the nearest saved shop, so "near X"
+ *  (owner, 9 Dec 2026: on 8 Dec most stop names were guesses, not the shops on the parchis). */
+function stopName(e: Extract<Event, { kind: 'stop' }>, t: (k: string, o?: Record<string, unknown>) => string) {
+  if (e.place.kind !== 'shop') return null
+  return e.place.billed ? e.place.name : t('fleet.near', { s: e.place.name })
+}
+
 function ago(iso: string | null, t: (k: string, o?: Record<string, unknown>) => string, now: number) {
   if (!iso) return '—'
   const m = Math.round((now - Date.parse(iso)) / 60000)
@@ -56,6 +63,7 @@ function ago(iso: string | null, t: (k: string, o?: Record<string, unknown>) => 
 }
 
 function DayMap({ v, events, godown, showNow }: { v: FleetVehicle; events: Event[]; godown: Day['godown']; showNow: boolean }) {
+  const { t } = useTranslation()
   const el = useRef<HTMLDivElement>(null)
   const map = useRef<L.Map | null>(null)
   const layer = useRef<L.LayerGroup | null>(null)
@@ -92,7 +100,7 @@ function DayMap({ v, events, godown, showNow }: { v: FleetVehicle; events: Event
       n++
       const c = e.place.kind === 'shop' ? (e.place.billed ? '#16a34a' : '#d97706') : '#64748b'
       L.marker([e.lat, e.lng], { icon: pin(`<span style="display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:${c};color:#fff;font:700 11px system-ui;border:2px solid #fff;box-shadow:0 1px 3px #0006">${n}</span>`) })
-        .bindTooltip(`${e.place.name ?? shortAddr(e.addr) ?? ''} · ${hm(e.min)}`).addTo(g)
+        .bindTooltip(`${stopName(e, t) ?? shortAddr(e.addr) ?? ''} · ${hm(e.min)}`).addTo(g)
     }
     if (godown?.lat != null && godown.lng != null) L.marker([godown.lat, godown.lng], { icon: pin('<span style="font-size:22px;filter:drop-shadow(0 1px 2px #0006)">🏠</span>') }).addTo(g)
     if (showNow && v.lat != null && v.lng != null) {
@@ -101,7 +109,7 @@ function DayMap({ v, events, godown, showNow }: { v: FleetVehicle; events: Event
     }
     const key = `${v.imei}:${v.trips.length}:${showNow}`
     if (pts.length && fittedFor.current !== key) { m.fitBounds(L.latLngBounds(pts).pad(0.15), { maxZoom: 15 }); fittedFor.current = key }
-  }, [v, events, godown, showNow])
+  }, [v, events, godown, showNow, t])
   return <div ref={el} data-testid="fleet-map" className="fleet-map" />
 }
 
@@ -164,7 +172,7 @@ export default function FleetPage() {
           <Kpi icon={<Timer size={16} />} label={t('fleet.k.drive')} value={hm(s.driveMin)} sub={s.first ? `${time(s.first)} – ${time(s.last)}` : '—'} />
           <Kpi icon={<ParkingSquare size={16} />} label={t('fleet.k.stopped')} value={hm(s.stopMin)} sub={t('fleet.k.stops', { n: s.stops })} />
           <Kpi icon={<BatteryMedium size={16} />} label={t('fleet.k.battery')} value={`${Math.round(s.socUsed)}%`} sub={s.kmPerPct ? t('fleet.k.kmPerPct', { n: km1(s.kmPerPct) }) : '—'} />
-          <Kpi icon={<Store size={16} />} label={t('fleet.k.shops')} value={String(s.shopStops)} sub={sel.plan ? t('fleet.k.billedOf', { a: s.billedVisited, b: s.billedShops }) : t('fleet.k.noTrip')} />
+          <Kpi icon={<Store size={16} />} label={t('fleet.k.shops')} value={sel.plan ? String(s.billedVisited) : '—'} sub={sel.plan ? t('fleet.k.billedOf', { a: s.billedVisited, b: s.billedShops, n: s.awayStops }) : t('fleet.k.noTrip')} />
           <Kpi icon={<Gauge size={16} />} label={t('fleet.k.speed')} value={s.maxKmh ? `${Math.round(s.maxKmh)} km/h` : '—'} sub={s.overspeedMin ? t('fleet.k.overspeed', { n: s.overspeedMin }) : t('fleet.k.noOverspeed')} warn={s.overspeedMin > 0} />
         </div>
 
@@ -249,6 +257,8 @@ function BusinessCard({ v, s }: { v: FleetVehicle; s: ReturnType<typeof summary>
         <div><span>{t('fleet.b.perKm')}</span><b className="num">{s.salesPerKm ? rupees(s.salesPerKm) : '—'}</b></div>
       </div>
       <div className="cell-sub">{t('fleet.b.line', { bills: p.bills, cpk: s.casesPerKm ? casesNum(s.casesPerKm) : '—' })}</div>
+      {/* the manager types the parchis in the same day or the next, so a low count usually means "not entered yet", not "not sold" */}
+      {s.billsMissing > 0 && <div className="cell-sub text-warn" data-testid="fleet-bills-missing">{t('fleet.b.missing', { s: s.awayStops, b: p.bills })}</div>}
       {(v.plans ?? []).length > 1 && <div className="cell-sub" data-testid="fleet-plans">{t('fleet.b.many', { n: v.plans!.length })}: {v.plans!.map((x) => t('fleet.b.one', { at: time(x.at), c: casesNum(x.loaded), s: rupees(x.sales_paise) })).join(' · ')}</div>}
       {/* who the bills went to; a shop with no map location can't be matched to a stop, so say so */}
       {(p.bill_list ?? []).length > 0 && <ul className="plain-list stack" style={{ gap: 4 }} data-testid="fleet-bills">{p.bill_list!.map((b, i) => (
@@ -302,7 +312,7 @@ function Timeline({ events, v, isToday, now }: { events: Event[]; v: FleetVehicl
   let k = 0
   for (const e of events) if (e.kind === 'stop' && e.place.kind !== 'godown') numbered.set(e, ++k)
   const shown = all ? events : events.filter((e) => !(e.kind === 'stop' && e.place.kind === 'other'))
-  const name = (e: Extract<Event, { kind: 'stop' }>) => e.place.kind === 'godown' ? t('fleet.godown') : e.place.kind === 'shop' ? e.place.name : (shortAddr(e.addr) ?? t('fleet.unknownPlace'))
+  const name = (e: Extract<Event, { kind: 'stop' }>) => e.place.kind === 'godown' ? t('fleet.godown') : e.place.kind === 'shop' ? stopName(e, t) : (shortAddr(e.addr) ?? t('fleet.unknownPlace'))
   return (
     <div className="card stack" style={{ gap: 0 }} data-testid="fleet-timeline">
       <div className="row-between" style={{ marginBottom: 8, gap: 8, flexWrap: 'wrap' }}><b>{t('fleet.dayTitle')}</b>
@@ -314,7 +324,7 @@ function Timeline({ events, v, isToday, now }: { events: Event[]; v: FleetVehicl
             <li key={`t${e.trip.id}`} className="tl-trip" style={{ borderColor: c }}>
               <div className="row-between" style={{ gap: 8 }}><b><span style={{ color: c }}>●</span> {t('fleet.tripN', { n: e.n })} · {time(e.trip.start_at)} – {time(e.trip.end_at)}</b><b className="num">{km1(e.trip.km)} km</b></div>
               <div className="cell-sub">{shortAddr(e.trip.start.addr) ?? '—'} → {shortAddr(e.trip.end.addr) ?? '—'}</div>
-              <div className="cell-sub num">{hm(e.min)}{e.avgKmh ? ` · ${t('fleet.avg', { n: Math.round(e.avgKmh) })}` : ''}{e.socUsed != null ? ` · 🔋 ${Math.round(e.trip.soc_start ?? 0)}% → ${Math.round(e.trip.soc_end ?? 0)}%` : ''}
+              <div className="cell-sub num">{hm(e.min)}{e.min - e.moveMin >= 1 ? ` · ${t('fleet.moving', { t: hm(e.moveMin) })}` : ''}{e.avgKmh ? ` · ${t('fleet.avg', { n: Math.round(e.avgKmh) })}` : ''}{e.socUsed != null ? ` · 🔋 ${Math.round(e.trip.soc_start ?? 0)}% → ${Math.round(e.trip.soc_end ?? 0)}%` : ''}
                 {e.trip.overspeed_min ? <span className="text-warn"> · {t('fleet.k.overspeed', { n: e.trip.overspeed_min })}</span> : null}{e.trip.idle_min ? ` · ${t('fleet.idle', { n: e.trip.idle_min })}` : ''}</div>
             </li>)
         }

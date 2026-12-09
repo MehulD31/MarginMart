@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { metres, placeOf, realRange, routeCoverage, stopsInTrip, summary, timeline, type Trip, type Waypoint } from './fleetDay'
+import { metres, movingMin, placeOf, realRange, routeCoverage, stopsInTrip, summary, timeline, type Trip, type Waypoint } from './fleetDay'
 
 const godown = { lat: 21.23235, lng: 81.40525 }
 const shops = [{ id: 's1', name: 'Sharma Kirana', lat: 21.2306, lng: 81.4339 }, { id: 's2', name: 'Gupta Store', lat: 21.2200, lng: 81.3900 }]
@@ -30,7 +30,8 @@ describe('fleet day', () => {
       .toEqual(['trip1', 'stop:shop', 'parked:godown', 'trip2'])
     const s = summary({ trips: [t1, t2], plan: { id: 'p', route: 'V1', status: 'out', driver: null, loaded: 55, sold: 40, returned: 0, bills: 3, sales_paise: 2600000, bill_shops: ['s1'] }, route: [[0, 0, '', 42], [0, 0, '', 58]] }, ev)
     expect(s).toMatchObject({ km: 26.72, trips: 2, socUsed: 22, shopStops: 1, billedVisited: 1, overspeedMin: 5, maxKmh: 58 })
-    expect(Math.round(s.driveMin)).toBe(184)
+    expect(Math.round(s.driveMin)).toBe(178)        // 54 + 130 trip minutes, less the 6-minute shop stop inside trip 1
+    expect(s).toMatchObject({ awayStops: 1, billsMissing: 0 })
     expect(Math.round(s.stopMin)).toBe(42)          // 6 min at the shop + 36 min parked
     expect(Math.round(s.salesPerKm! / 100)).toBe(973)
   })
@@ -43,6 +44,18 @@ describe('fleet day', () => {
     expect(c.visited.map((s) => s.id)).toEqual(['s1'])
     expect(c.missed.map((s) => s.id)).toEqual(['s2'])
     expect(routeCoverage(ev, rs, ['r2']).offRoute).toBe(1)
+  })
+  it('8 Dec: stops inside a trip are not driving, and few bills for many stops are flagged', () => {
+    // one long trip with three 10-minute shop stops: 90 min on the clock, 60 min moving
+    const w = [wp(0, 21.20, 81.30), wp(10, 21.2306, 81.4339), wp(20, 21.23061, 81.43391), wp(30, 21.25, 81.45), wp(40, 21.25001, 81.45001),
+      wp(50, 21.27, 81.47), wp(60, 21.27001, 81.47001), wp(90, 21.23235, 81.40525)]
+    const t1 = trip('a', '2026-12-07T08:00:00Z', '2026-12-07T09:30:00Z', { waypoints: w })
+    expect(Math.round(movingMin(t1))).toBe(60)
+    const plan = { id: 'p', route: 'V1', status: 'out', driver: null, loaded: 132, sold: 1, returned: 0, bills: 1, sales_paise: 52000, bill_shops: ['s1'] }
+    const ev = timeline({ trips: [t1], plan }, shops, godown)
+    const s = summary({ trips: [t1], plan, route: [] }, ev)
+    expect(Math.round(s.driveMin)).toBe(60)
+    expect(s).toMatchObject({ awayStops: 3, billsMissing: 2, billedVisited: 1 })
   })
   it("ignores Euler's 6553.5 km range", () => { expect(realRange(6553.5)).toBeNull(); expect(realRange(150)).toBe(150) })
   it('merges stops in a row at the godown into one', () => {

@@ -95,12 +95,33 @@ export function stopAlerts(prev, row, { shops = [], godown = null, label, now = 
   return { still, alerts }
 }
 
-/** End-of-day Telegram lines for one truck. v: { name, trips: fleet_trip rows, plan?: { sales_paise, sold, bills } }. */
+/** Short stops inside a trip from its waypoints ([iso, lat, lng, overspeed]): the truck stays within 60 m for 3+ minutes.
+ *  Same rule as stopsInTrip in src/features/admin/fleetDay.ts, so the Telegram report and the website agree. */
+export function tripStops(w = []) {
+  const out = []
+  const m = (a, b) => (Date.parse(b) - Date.parse(a)) / 60000
+  let i = 0
+  while (i < w.length) {
+    let j = i
+    while (j + 1 < w.length && dist({ lat: w[i][1], lng: w[i][2] }, { lat: w[j + 1][1], lng: w[j + 1][2] }) <= 60) j++
+    if (j > i && m(w[i][0], w[j][0]) >= 3) { out.push({ min: m(w[i][0], w[j][0]), lat: w[i][1], lng: w[i][2] }); i = j + 1 } else i++
+  }
+  return out
+}
+
+/** End-of-day Telegram lines for one truck. v: { name, trips: fleet_trip rows, plan?: { sales_paise, sold, bills }, godown? }.
+ *  "chali" is moving time only (trip time minus the engine-on stops inside it), owner 9 Dec 2026. */
 export function dayReportLines(v) {
   const trips = v.trips ?? []
   if (!trips.length) return [`🚚 ${v.name}: aaj nahi chali`]
   const km = trips.reduce((a, t) => a + Number(t.km ?? 0), 0)
+  const stops = trips.flatMap((t) => tripStops(t.waypoints ?? []))
+  const atGodown = (s) => v.godown?.lat != null && v.godown?.lng != null && dist(s, { lat: Number(v.godown.lat), lng: Number(v.godown.lng) }) <= 150
+  // parked between two trips counts as a stop too (the website's timeline does the same)
+  const parked = trips.slice(0, -1).flatMap((t) => (t.end?.lat != null && t.end?.lng != null ? [{ lat: Number(t.end.lat), lng: Number(t.end.lng) }] : []))
+  const awayStops = [...stops, ...parked].filter((s) => !atGodown(s)).length
   const driveMin = trips.reduce((a, t) => a + (t.end_at ? (Date.parse(t.end_at) - Date.parse(t.start_at)) / 60000 : 0), 0)
+    - stops.reduce((a, s) => a + s.min, 0)
   const socUsed = trips.reduce((a, t) => a + Math.max(0, Number(t.soc_start ?? 0) - Number(t.soc_end ?? 0)), 0)
   const hm = (m) => `${Math.floor(m / 60)}h ${Math.round(m % 60)}m`
   const time = (s) => new Date(s).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' })
@@ -111,6 +132,8 @@ export function dayReportLines(v) {
     const rs = Math.round(Number(v.plan.sales_paise) / 100)
     lines.push(`   💰 bikri ₹${rs.toLocaleString('en-IN')} · ${Math.round(Number(v.plan.sold) * 100) / 100} peti · ${v.plan.bills} bill${km > 0 ? ` · ₹${Math.round(rs / km).toLocaleString('en-IN')} per km` : ''}`)
   }
+  // the manager types the parchis the same day or the next, so at 21:00 the sales are often not all in yet
+  if (v.plan && awayStops > Number(v.plan.bills ?? 0)) lines.push(`   📝 ${awayStops} jagah ruki, ${v.plan.bills} bill chadhe: baaki parchi abhi entry baaki`)
   return lines
 }
 

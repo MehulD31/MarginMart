@@ -34,7 +34,7 @@ export interface FleetVehicle {
 export interface Shop { id: string; name: string; lat: number; lng: number }
 export interface Place { kind: 'godown' | 'shop' | 'other'; name: string | null; shopId?: string; billed?: boolean; metres?: number }
 export type Event =
-  | { kind: 'trip'; n: number; trip: Trip; min: number; avgKmh: number | null; socUsed: number | null }
+  | { kind: 'trip'; n: number; trip: Trip; min: number; moveMin: number; avgKmh: number | null; socUsed: number | null }
   | { kind: 'stop'; parked: boolean; from: string; to: string; min: number; lat: number; lng: number; place: Place; addr: string | null }
 
 export const STOP_RADIUS_M = 60, STOP_MIN_MIN = 3, PARK_MIN_MIN = 2, SHOP_MATCH_M = 80, GODOWN_MATCH_M = 150, MERGE_GAP_MIN = 10
@@ -72,14 +72,21 @@ export function stopsInTrip(w: Waypoint[]) {
   return out
 }
 
+/** Minutes the truck was really moving in a trip: the trip's clock time minus the short stops inside it (owner, 9 Dec 2026:
+ *  on 8 Dec "Driving 4h 25m" counted 13 engine-on shop stops that "Stopped 3h 13m" counted again). */
+export function movingMin(t: Trip) {
+  const span = t.end_at ? mins(t.start_at, t.end_at) : 0
+  return Math.max(0, span - stopsInTrip(t.waypoints ?? []).reduce((a, s) => a + s.min, 0))
+}
+
 /** The day as an ordered list: trips, parked stops between them, and short stops inside each trip. */
 export function timeline(v: Pick<FleetVehicle, 'trips' | 'plan'>, shops: Shop[], godown: { lat: number | null; lng: number | null } | null): Event[] {
   const billed = new Set(v.plan?.bill_shops ?? [])
   const trips = [...v.trips].sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at))
   const ev: Event[] = []
   trips.forEach((t, k) => {
-    const min = t.end_at ? mins(t.start_at, t.end_at) : 0
-    ev.push({ kind: 'trip', n: k + 1, trip: t, min, avgKmh: t.km != null && min > 0 ? (t.km / min) * 60 : null,
+    const min = t.end_at ? mins(t.start_at, t.end_at) : 0, move = movingMin(t)
+    ev.push({ kind: 'trip', n: k + 1, trip: t, min, moveMin: move, avgKmh: t.km != null && move > 0 ? (t.km / move) * 60 : null,
       socUsed: t.soc_start != null && t.soc_end != null ? Math.max(0, t.soc_start - t.soc_end) : null })
     for (const s of stopsInTrip(t.waypoints ?? [])) ev.push({ kind: 'stop', parked: false, ...s, place: placeOf(s.lat, s.lng, shops, godown, billed), addr: null })
     const next = trips[k + 1]
@@ -106,8 +113,11 @@ export function timeline(v: Pick<FleetVehicle, 'trips' | 'plan'>, shops: Shop[],
 export function summary(v: Pick<FleetVehicle, 'trips' | 'plan' | 'route'>, ev: Event[]) {
   const trips = v.trips.filter((t) => t.ended)
   const km = trips.reduce((a, t) => a + Number(t.km ?? 0), 0)
-  const driveMin = ev.reduce((a, e) => a + (e.kind === 'trip' ? e.min : 0), 0)
+  const driveMin = ev.reduce((a, e) => a + (e.kind === 'trip' ? e.moveMin : 0), 0)
   const stops = ev.filter((e): e is Extract<Event, { kind: 'stop' }> => e.kind === 'stop')
+  // stops away from the godown: each one is likely a delivery, so far fewer bills than this means parchis are not entered yet
+  const awayStops = stops.filter((s) => s.place.kind !== 'godown').length
+  const bills = Number(v.plan?.bills ?? 0)
   const stopMin = stops.reduce((a, s) => a + s.min, 0)
   const socUsed = trips.reduce((a, t) => a + (t.soc_start != null && t.soc_end != null ? Math.max(0, t.soc_start - t.soc_end) : 0), 0)
   const shopStops = stops.filter((s) => s.place.kind === 'shop')
@@ -117,7 +127,7 @@ export function summary(v: Pick<FleetVehicle, 'trips' | 'plan' | 'route'>, ev: E
   return {
     km, trips: trips.length, driveMin, stopMin, socUsed, kmPerPct: socUsed > 0 ? km / socUsed : null,
     first: trips[0]?.start_at ?? null, last: trips.at(-1)?.end_at ?? null,
-    stops: stops.length, shopStops: shopIds.size, billedVisited: [...shopIds].filter((id) => id && billed.has(id)).length, billedShops: billed.size,
+    stops: stops.length, awayStops, billsMissing: v.plan ? Math.max(0, awayStops - bills) : 0, shopStops: shopIds.size, billedVisited: [...shopIds].filter((id) => id && billed.has(id)).length, billedShops: billed.size,
     overspeedMin: trips.reduce((a, t) => a + Number(t.overspeed_min ?? 0), 0), idleMin: trips.reduce((a, t) => a + Number(t.idle_min ?? 0), 0),
     maxKmh: Math.max(0, ...v.route.map((p) => Number(p[3] ?? 0))),
     salesPerKm: km > 0 && sales > 0 ? sales / km : null, casesPerKm: km > 0 && v.plan ? Number(v.plan.sold) / km : null,

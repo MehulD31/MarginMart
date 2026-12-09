@@ -80,4 +80,13 @@ describe('fleet trips', () => {
     expect(lines[2]).toContain('₹1,000 per km')   // 26,880 ÷ 26.88 km
     expect(dayReportLines({ name: 'Vehicle 3', trips: [] })[0]).toContain('nahi chali')
   })
+  it('8 Dec: moving time leaves out shop stops, and flags parchis not entered yet', () => {
+    const at = (m) => new Date(Date.parse('2026-12-08T06:00:00Z') + m * 60000).toISOString()
+    const w = [[at(0), 21.20, 81.30, 0], [at(10), 21.23, 81.43, 0], [at(25), 21.23001, 81.43001, 0], [at(35), 21.25, 81.45, 0], [at(50), 21.25001, 81.45001, 0], [at(90), 21.27, 81.47, 0]]
+    const t = { km: 15, soc_start: 90, soc_end: 80, start_at: at(0), end_at: at(90), waypoints: w }
+    const lines = dayReportLines({ name: 'Vehicle 1', trips: [t], plan: { sales_paise: 52000, sold: 1, bills: 1 }, godown: { lat: 21.23235, lng: 81.40525 } })
+    expect(lines[0]).toContain('chali 1h 0m')          // 90 min on the clock, two 15-minute stops
+    expect(lines.at(-1)).toContain('2 jagah ruki, 1 bill chadhe')
+    expect(dayReportLines({ name: 'V', trips: [t], plan: { sales_paise: 0, sold: 0, bills: 2 } }).join('\n')).not.toContain('entry baaki')
+  })
 })

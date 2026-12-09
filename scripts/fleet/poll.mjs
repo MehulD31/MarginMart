@@ -78,7 +78,7 @@ async function maybeDayReport() {
   const r = await db('rpc/fleet_day', { method: 'POST', body: JSON.stringify({ p_day: day }) })
   const vs = (r?.vehicles ?? []).filter((v) => v.vehicle && !/^QA /.test(v.vehicle))
   if (!vs.length) return
-  const lines = [`🚚 <b>Aaj ki gaadi report</b> (${day})`, ...vs.flatMap((v) => dayReportLines({ name: v.vehicle, trips: v.trips, plan: v.plan })),
+  const lines = [`🚚 <b>Aaj ki gaadi report</b> (${day})`, ...vs.flatMap((v) => dayReportLines({ name: v.vehicle, trips: v.trips, plan: v.plan, godown: r.godown })),
     `<i>Poori report: website → Live vehicles</i>`]
   await tg('sendMessage', { chat_id: env('KD_CHAT_ID'), text: lines.join('\n'), parse_mode: 'HTML', disable_web_page_preview: true })
   await mark('fleet-day-report', day, lines.join('\n').slice(0, 200))
