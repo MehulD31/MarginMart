@@ -15,6 +15,11 @@ export function bookedText(b, lines) {
       `${b.cases} peti · <b>${rs(b.total_paise)}</b> GST ke saath · stock badh gaya`,
       ...(missing.length ? ['⚠️ Ye items catalogue me nahi mile, inka stock nahi badha (Catalogue me item jodo, phir Purchases me edit karo):', ...missing] : [])].join('\n')
   }
+  if (b.status === 'same_as') {     // already typed in by hand under another number (owner, 12 Dec 2026): not booked again
+    const diff = (b.diff ?? []).map((d) => `▸ ${esc(d.description)}: bill me ${d.bill}, humari entry me ${d.ours}`)
+    return [`ℹ️ <b>Pepsi bill ${no}</b> pehle se Purchases me hai (haath se entry <b>${esc(b.typed_as)}</b>), dobara add nahi kiya.`,
+      ...(diff.length ? ['⚠️ Ye lines bill se alag hain, Purchases me check karo:', ...diff] : ['✅ Saari lines bill se milti hain.'])].join('\n')
+  }
   if (b.status === 'nothing_matched') {
     return [`⚠️ <b>Pepsi bill ${no}</b> add nahi hua: koi bhi item catalogue me nahi mila.`, ...missing, '→ Purchases me haath se entry karo.'].join('\n')
   }
