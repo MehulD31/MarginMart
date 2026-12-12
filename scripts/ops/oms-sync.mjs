@@ -16,9 +16,13 @@ export function bookedText(b, lines) {
       ...(missing.length ? ['⚠️ Ye items catalogue me nahi mile, inka stock nahi badha (Catalogue me item jodo, phir Purchases me edit karo):', ...missing] : [])].join('\n')
   }
   if (b.status === 'same_as') {     // already typed in by hand under another number (owner, 12 Dec 2026): not booked again
-    const diff = (b.diff ?? []).map((d) => `▸ ${esc(d.description)}: bill me ${d.bill}, humari entry me ${d.ours}`)
-    return [`ℹ️ <b>Pepsi bill ${no}</b> pehle se Purchases me hai (haath se entry <b>${esc(b.typed_as)}</b>), dobara add nahi kiya.`,
-      ...(diff.length ? ['⚠️ Ye lines bill se alag hain, Purchases me check karo:', ...diff] : ['✅ Saari lines bill se milti hain.'])].join('\n')
+    const head = `ℹ️ <b>Pepsi bill ${no}</b> pehle se Purchases me hai (haath se entry <b>${esc(b.typed_as)}</b>), dobara add nahi kiya.`
+    if (b.fix?.status === 'fixed') return [head, ...fixLines(b.fix)].join('\n')
+    if (b.fix?.status === 'missing') {
+      return [head, '⚠️ Ye items catalogue me nahi mile, isliye entry bill ke hisaab se theek nahi hui (Catalogue me item jodo):',
+        ...(b.fix.missing ?? []).map((m) => `▸ ${esc(m.description)}: ${m.qty} peti`)].join('\n')
+    }
+    return [head, '✅ Saari lines bill se milti hain.'].join('\n')
   }
   if (b.status === 'nothing_matched') {
     return [`⚠️ <b>Pepsi bill ${no}</b> add nahi hua: koi bhi item catalogue me nahi mila.`, ...missing, '→ Purchases me haath se entry karo.'].join('\n')
@@ -26,6 +30,16 @@ export function bookedText(b, lines) {
   const ls = (lines ?? []).filter((l) => l.invoice_no === b.invoice_no)
   return [`⚠️ <b>Pepsi bill ${no}</b> apne aap add nahi hua${b.error ? `: ${esc(b.error)}` : ''}.`,
     ls.length ? `${ls.reduce((a, l) => a + l.qty, 0)} peti` : '', '→ Website pe Purchases me haath se entry karo.'].filter(Boolean).join('\n')
+}
+/** Lines for a purchase made equal to its Pepsi bill (oms_match_purchase 'fixed'): what changed, cases and stock with it. */
+function fixLines(f) {
+  return ['🔧 Pepsi bill ke hisaab se entry theek kar di (stock bhi):',
+    ...(f.changes ?? []).map((c) => `▸ ${esc(item(c.item))}: ${c.from} → <b>${c.to}</b> peti${c.from && c.to && c.cost_from !== c.cost_to ? ` (rate ${rs(c.cost_from)} → ${rs(c.cost_to)})` : ''}`),
+    `Ab total <b>${rs(f.total_paise)}</b>`]
+}
+/** Telegram text for a purchase oms_reconcile() made equal to its Pepsi bill (owner, 12 Dec 2026: website = what Pepsi invoiced). */
+export function reconcileText(f) {
+  return [`🧾 <b>Purchases ${esc(f.invoice_no)}</b> Pepsi portal bill se alag thi.`, ...fixLines(f)].join('\n')
 }
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const rs = (p) => '₹' + Math.round(Number(p ?? 0) / 100).toLocaleString('en-IN')
@@ -118,6 +132,11 @@ export async function syncOms({ db, say, env, quick = false }) {
       try { booked.push(await db('rpc/oms_book_invoice', { method: 'POST', body: JSON.stringify({ p_invoice_no: x.invoice_no }) })) }
       catch (e) { booked.push({ status: 'error', invoice_no: x.invoice_no, error: String(e.message).slice(0, 160) }) }
     }
+    // 3e. Purchases = what Pepsi invoiced (owner, 12 Dec 2026): any purchase carrying a portal bill number is made equal to it.
+    // Returns only the purchases it changed, so each change reaches Telegram once.
+    let fixed = []
+    try { fixed = (await db('rpc/oms_reconcile', { method: 'POST', body: '{}' })) ?? [] }
+    catch (e) { await say(`⚠️ Purchases ko Pepsi bill se milana fail hua: ${esc(String(e.message).slice(0, 160))}`) }
     const unbooked = unbookedInvoices(lines, await loadPurchases())
     await db('oms_state?id=eq.1', { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ unbooked }) })
     const firstRun = oldOrders.size === 0 && knownInv.size === 0       // don't announce history on the very first import
@@ -140,6 +159,7 @@ export async function syncOms({ db, say, env, quick = false }) {
       if (b.status === 'exists') continue
       await say(bookedText(b, lines), { parse_mode: 'HTML' })
     }
+    for (const f of fixed) await say(reconcileText(f), { parse_mode: 'HTML' })
     const bookedNos = new Set(booked.map((b) => b.invoice_no))
     for (const no of newInv.filter((n) => !bookedNos.has(n))) {
       const ls = lines.filter((l) => l.invoice_no === no)

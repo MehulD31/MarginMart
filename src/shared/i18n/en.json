@@ -230,6 +230,7 @@
     "TRIP_EXISTS": "That truck already has a trip on this route and day. Move the orders to it instead.",
     "ORDER_DELIVERED": "This order is already delivered, so it cannot be deleted.",
     "PURCHASE_STOCK_USED": "Some cases from this purchase are already sold or loaded, so it cannot be deleted. Fix the stock first.",
+    "PURCHASE_DUPLICATE": "This bill is already in Purchases (same items and cases within a few days). The Pepsi portal bill may have been added by itself; check Purchases before adding it again.",
     "CANNOT_DELETE_SELF": "You cannot delete your own login.",
     "LAST_ADMIN": "This is the last admin login, so it cannot be deleted.",
     "USER_HAS_HISTORY": "This login has orders, deliveries or payments, so it cannot be deleted. Turn it off instead.",
