@@ -657,7 +657,7 @@
       "for": "For", "when": "When", "amount": "Amount", "atBill": "At bill {{n}}", "later": "Paid later on Khata"
     },
     "openBills": {
-      "title": "Day-wise due", "hint": "Oldest day first. A payment on this Khata is matched to the oldest bill first.", "dayDue": "{{a}} due", "bills": "{{n}} bills", "days": "{{n}} days old",
+      "title": "Day-wise due", "hint": "Oldest day first. A payment on this Khata is matched to the oldest bill first.", "dayDue": "{{a}} due", "pickDay": "Pick a day", "dayTotal": "Due from bills of this day", "noneDay": "No unpaid bills from this day", "shops": "{{n}} shops", "bills": "{{n}} bills", "days": "{{n}} days old",
       "paidOf": "{{p}} paid of {{t}}", "left": "{{a}} left"
     },
     "title": "Khata",
@@ -688,6 +688,7 @@
     "advances": "Advances held",
     "filter": {
       "due": "Pending",
+      "day": "Day-wise",
       "received": "Received",
       "overdue": "Overdue",
       "all": "All shops"
