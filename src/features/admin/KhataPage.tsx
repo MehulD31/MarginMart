@@ -124,16 +124,34 @@ function OpenBills({ shopId }: { shopId: string }) {
   const { t } = useTranslation()
   const items = useOpenItems(shopId)
   if (!items.data?.length) return null
+  // Group the unpaid bills by the (IST) day they were made, oldest day first, with each day's due on top.
+  const byDay = new Map<string, OpenItem[]>()
+  for (const i of [...items.data].sort((a, b) => a.at.localeCompare(b.at))) {
+    const k = new Date(i.at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+    byDay.set(k, [...(byDay.get(k) ?? []), i])
+  }
   return (
     <div className="card stack" data-testid="open-bills">
       <h2>{t('khata.openBills.title')}</h2>
       <p className="muted">{t('khata.openBills.hint')}</p>
-      <ul className="plain-list">{items.data.map((i) => (
-        <li key={(i.cash_sale_id ?? i.label) + i.at} className="row-between" style={{ gap: 8, alignItems: 'flex-start' }}>
-          <div><div className="cell-title">{i.label}</div>
-            <div className="cell-sub">{new Date(i.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} · {t('khata.openBills.days', { n: i.days })}{i.paid_paise > 0 ? ` · ${t('khata.openBills.paidOf', { p: formatPaise(i.paid_paise), t: formatPaise(i.charge_paise) })}` : ` · ${formatPaise(i.charge_paise)}`}</div></div>
-          <span className={`badge ${i.days > 7 ? 'badge-red' : 'badge-amber'}`}>{t('khata.openBills.left', { a: formatPaise(i.remaining_paise) })}</span>
-        </li>))}</ul>
+      {[...byDay.entries()].map(([day, list]) => {
+        const sum = list.reduce((a, i) => a + i.remaining_paise, 0)
+        const days = Math.max(...list.map((i) => i.days))
+        return (
+          <div key={day} className="stack" data-testid="open-day">
+            <div className="row-between" style={{ gap: 8, alignItems: 'baseline' }}>
+              <div><div className="cell-title">{new Date(`${day}T12:00:00+05:30`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}</div>
+                <div className="cell-sub">{t('khata.openBills.days', { n: days })} · {t('khata.openBills.bills', { n: list.length })}</div></div>
+              <span className={`badge ${days > 7 ? 'badge-red' : 'badge-amber'}`}>{t('khata.openBills.dayDue', { a: formatPaise(sum) })}</span>
+            </div>
+            <ul className="plain-list">{list.map((i) => (
+              <li key={(i.cash_sale_id ?? i.label) + i.at} className="row-between" style={{ gap: 8, alignItems: 'flex-start' }}>
+                <div><div className="cell-title">{i.label}</div>
+                  <div className="cell-sub">{i.paid_paise > 0 ? t('khata.openBills.paidOf', { p: formatPaise(i.paid_paise), t: formatPaise(i.charge_paise) }) : formatPaise(i.charge_paise)}</div></div>
+                <strong className="num">{formatPaise(i.remaining_paise)}</strong>
+              </li>))}</ul>
+          </div>)
+      })}
     </div>
   )
 }
