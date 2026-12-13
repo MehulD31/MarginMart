@@ -100,15 +100,20 @@ const dayLabel = (day: string, long = false) => new Date(`${day}T12:00:00+05:30`
 function DayView({ shops, q, onOpen }: { shops: Row[]; q: string; onOpen: (s: Shop) => void }) {
   const { t } = useTranslation()
   const items = useOpenItems()
-  const [picked, setPicked] = useState<string | null>(null)
+  const [range, setRange] = useState<{ from: string; to: string } | null>(null)
   const data = items.data ?? []
   const totals = new Map<string, number>()
   for (const i of data) totals.set(dayKey(i.at), (totals.get(dayKey(i.at)) ?? 0) + i.remaining_paise)
   const days = [...totals.keys()].sort().reverse()
-  const day = picked ?? days[0] ?? istDay(0)
+  const latest = days[0] ?? istDay(0)
+  const from = range?.from ?? latest, to = range?.to ?? latest
+  const single = from === to
+  const setFrom = (v: string) => v && setRange({ from: v, to: v > to ? v : to })
+  const setTo = (v: string) => v && setRange({ from: v < from ? v : from, to: v })
+  const preset = (n: number) => setRange({ from: istDay(-n), to: istDay(0) })
   const shopById = new Map(shops.map((r) => [r.shop.id, r.shop]))
   const per = new Map<string, { shop_id: string; name: string; due: number; bills: OpenItem[] }>()
-  for (const i of data.filter((x) => dayKey(x.at) === day)) {
+  for (const i of data.filter((x) => { const k = dayKey(x.at); return k >= from && k <= to })) {
     const e = per.get(i.shop_id) ?? { shop_id: i.shop_id, name: i.shop, due: 0, bills: [] }
     e.due += i.remaining_paise; e.bills.push(i); per.set(i.shop_id, e)
   }
@@ -117,11 +122,15 @@ function DayView({ shops, q, onOpen }: { shops: Row[]; q: string; onOpen: (s: Sh
   if (items.isLoading) return <Skeleton rows={4} />
   return (
     <div className="stack" data-testid="day-view">
-      <label className="field" style={{ maxWidth: 260 }}><span>{t('khata.openBills.pickDay')}</span><input type="date" value={day} max={istDay(0)} onChange={(e) => e.target.value && setPicked(e.target.value)} /></label>
-      <div className="segmented" role="tablist" aria-label={t('khata.openBills.pickDay')} style={{ overflowX: 'auto', flexWrap: 'nowrap' }}>
-        {days.slice(0, 14).map((d) => <button key={d} type="button" role="tab" className="btn-sm" aria-selected={d === day} onClick={() => setPicked(d)} style={{ whiteSpace: 'nowrap' }}>{dayLabel(d)} · {formatPaise(totals.get(d) ?? 0)}</button>)}
+      <div className="row" style={{ gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <label className="field"><span>{t('khata.openBills.from')}</span><input type="date" value={from} max={istDay(0)} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label className="field"><span>{t('khata.openBills.to')}</span><input type="date" value={to} max={istDay(0)} onChange={(e) => setTo(e.target.value)} /></label>
+        {[7, 30].map((n) => <button key={n} type="button" className="btn-sm" onClick={() => preset(n)}>{t('khata.received.span' + n)}</button>)}
       </div>
-      <div className="stat kpi kpi-amber"><span className="kpi-icon" aria-hidden="true"><IndianRupee size={18} /></span><div className="label">{dayLabel(day, true)} · {t('khata.openBills.dayTotal')}</div><div className="value num" data-testid="day-total">{formatPaise(total)}</div><div className="cell-sub">{t('khata.openBills.shops', { n: rows.length })}</div></div>
+      <div className="segmented" role="tablist" aria-label={t('khata.openBills.pickDay')} style={{ overflowX: 'auto', flexWrap: 'nowrap' }}>
+        {days.slice(0, 14).map((d) => <button key={d} type="button" role="tab" className="btn-sm" aria-selected={single && d === from} onClick={() => setRange({ from: d, to: d })} style={{ whiteSpace: 'nowrap' }}>{dayLabel(d)} · {formatPaise(totals.get(d) ?? 0)}</button>)}
+      </div>
+      <div className="stat kpi kpi-amber"><span className="kpi-icon" aria-hidden="true"><IndianRupee size={18} /></span><div className="label">{single ? dayLabel(from, true) : `${dayLabel(from)} → ${dayLabel(to)}`} · {t('khata.openBills.dayTotal')}</div><div className="value num" data-testid="day-total">{formatPaise(total)}</div><div className="cell-sub">{t('khata.openBills.shops', { n: rows.length })}</div></div>
       {rows.length === 0 ? <div className="card"><Empty icon={<BookOpen size={26} />} title={t('khata.openBills.noneDay')} /></div> : (
         <div className="card card-flush"><ul className="plain-list">{rows.map((r) => (
           <li key={r.shop_id} className="row-between" style={{ gap: 12, padding: '12px 16px', alignItems: 'flex-start' }}>
