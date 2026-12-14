@@ -125,7 +125,7 @@ export function CounterSaleForm({ bill, paidInto, onDone, planId: planProp, vehi
   // Cheque (owner, 14 Dec 2026): a NEW bill can be paid by cheque (full or part). An old cheque bill keeps its cheque; the
   // cheque itself is changed on the Cheques page. Cheque details are checked before saving.
   const cheque = draft.value.cheque ?? emptyCheque(today)
-  const setCheque = (c: ChequeDraft) => draft.set((p) => ({ ...p, cheque: c }))
+  const setCheque = (c: Partial<ChequeDraft>) => draft.set((p) => ({ ...p, cheque: { ...(p.cheque ?? emptyCheque(today)), ...c } }))
   const chequeNew = mode === 'cheque' && !bill && pay !== 'none'
   const chequeBad = chequeNew ? chequeProblem(cheque, today) : null
   const problem = !shop ? t('sales.form.needShop') : dayBad ? t('sales.form.badDay') : !lines.length ? t('sales.form.needItem') : lines.some(lineBad) ? t('sales.form.badLine', { min: MIN_RATE }) : planId && lines.some((l) => l.qty > free(l.variant_id)) ? t('trip.form.overTruck') : discBad ? t('sales.form.badDiscount') : recvBad ? t('sales.form.badReceived') : chequeBad ? t(chequeBad) : null

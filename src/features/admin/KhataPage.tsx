@@ -272,7 +272,7 @@ function ShopKhata({ shop }: { shop: Shop }) {
             : <label className="field"><span>{t('khata.note')} <span className="hint">({t('common.optional')})</span></span><input maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} /></label>}
           {mode !== 'cheque' && <PaidIntoSelect value={account} mode={mode} onChange={setAccount} id="khata-paid-into" />}
         </div>
-        {mode === 'cheque' && <ChequeFields value={cheque} onChange={(c) => draft.set((p) => ({ ...p, cheque: c }))} shopId={shop.id} today={today} showErrors={paise > 0} />}
+        {mode === 'cheque' && <ChequeFields value={cheque} onChange={(c) => draft.set((p) => ({ ...p, cheque: { ...(p.cheque ?? emptyCheque(today)), ...c } }))} shopId={shop.id} today={today} showErrors={paise > 0} />}
         <div className="row"><button type="button" className="primary" disabled={busy || paise <= 0 || !!chequeBad} onClick={() => void pay()}>
           {mode === 'cheque' ? t('cheque.save', { amount: formatPaise(paise) }) : t('driver.saveCollection', { amount: formatPaise(paise) })}</button></div>
       </div>

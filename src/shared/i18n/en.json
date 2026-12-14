@@ -1072,7 +1072,7 @@
   },
   "sales": {
     "title": "Counter sales",
-    "sub": "Bills from Telegram (/sale), the Google Sheet and this page. Cash or UPI, paid in full. Stock follows every change.",
+    "sub": "Bills from Telegram (/sale), the Google Sheet and this page. Cash, UPI or cheque; fully paid, part paid or on khata. Stock follows every change.",
     "from": "From",
     "to": "To",
     "badRange": "The start date must not be after the end date.",

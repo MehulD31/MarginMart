@@ -5,12 +5,13 @@ import { addDays, bankChoices, chequeProblem, useCheques, type ChequeDraft } fro
 /** Cheque number, bank, date and name on the cheque. Used by the parchi form and Khata "receive payment" (owner, 14 Dec 2026).
  *  Phone first: the bank is one tap (the shop's own banks first), the date is one tap for the usual post-dated gaps. */
 export function ChequeFields({ value, onChange, shopId, today, showErrors }: {
-  value: ChequeDraft; onChange: (c: ChequeDraft) => void; shopId?: string | null; today: string; showErrors?: boolean
+  /** Gets only the changed fields; the parent merges them into its latest draft (two quick taps must not undo each other). */
+  value: ChequeDraft; onChange: (patch: Partial<ChequeDraft>) => void; shopId?: string | null; today: string; showErrors?: boolean
 }) {
   const { t, i18n } = useTranslation()
   const list = useCheques()
   const banks = bankChoices(list.data ?? [], shopId)
-  const set = (p: Partial<ChequeDraft>) => onChange({ ...value, ...p })
+  const set = onChange
   const problem = chequeProblem(value, today)
   const quick = [0, 7, 15, 30]
   const nice = new Date(`${value.date}T00:00:00`).toLocaleDateString(i18n.language === 'hi' ? 'hi-IN' : 'en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
