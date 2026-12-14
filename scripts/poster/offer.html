@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- K.D. Foods / MarginMart free-form OFFER poster, 1080x1350. Data in ?d=<base64 JSON>, see render.mjs.
+     d: { tag, big, sub, lines[] (up to 5), valid, validSub, phone }. Made from the owner's own offer text (/poster). -->
+<html lang="hi"><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&family=Mukta:wght@500;700;800&display=block" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1350px; overflow: hidden; }
+  body { font-family: 'Mukta', sans-serif; color: #fff; position: relative;
+    background: radial-gradient(1200px 800px at 50% 25%, #1f6fe0 0%, #0a3fa8 45%, #062a73 100%); }
+  .rays { position: absolute; inset: 0; background: repeating-conic-gradient(from 0deg at 50% 25%, rgba(255,255,255,.07) 0 6deg, transparent 6deg 18deg); }
+  header { position: absolute; top: 44px; left: 56px; right: 56px; display: flex; align-items: center; justify-content: space-between; }
+  .brand { display: flex; align-items: center; gap: 14px; font-family: 'Baloo 2'; font-weight: 800; font-size: 40px; line-height: 1; }
+  .brand small { display: block; font-family: 'Mukta'; font-weight: 700; font-size: 22px; opacity: .85; margin-top: 2px; }
+  .mark { width: 64px; height: 64px; border-radius: 16px; background: #fff; color: #0a3fa8; display: grid; place-items: center; font-size: 30px; }
+  .tag { background: #e8312a; padding: 10px 26px; border-radius: 999px; font-weight: 800; font-size: 32px; box-shadow: 0 6px 0 #9f1d18; }
+  .head { position: absolute; top: 160px; left: 0; right: 0; text-align: center; }
+  .burst { margin: 0 auto; width: 900px; height: 330px; padding: 24px 40px; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .burst::before { content: ''; position: absolute; inset: 0; background: #ffd200; border-radius: 40px; transform: rotate(-2deg); box-shadow: 0 18px 0 #c79f00, 0 30px 60px rgba(0,0,0,.35); }
+  .big { position: relative; color: #062a73; font-family: 'Baloo 2'; font-weight: 800; font-size: 130px; line-height: 1.02; }
+  .sub { position: relative; color: #062a73; font-weight: 800; font-size: 42px; margin-top: 8px; }
+  .lines { position: absolute; top: 545px; left: 60px; right: 60px; bottom: 230px; display: flex; flex-direction: column; justify-content: center; gap: 16px; }
+  .line { background: #fff; color: #062a73; border-radius: 26px; padding: 14px 30px; font-family: 'Baloo 2'; font-weight: 800; font-size: 50px; line-height: 1.15; display: flex; align-items: center; gap: 20px; box-shadow: 0 8px 0 rgba(0,0,0,.22); }
+  .line i { flex: none; width: 52px; height: 52px; border-radius: 50%; background: #25a244; color: #fff; font-style: normal; font-size: 34px; display: grid; place-items: center; }
+  .foot { position: absolute; left: 0; right: 0; bottom: 0; height: 200px; background: #fff; color: #062a73; display: flex; align-items: center; justify-content: space-between; padding: 0 56px; }
+  .valid { font-weight: 800; font-size: 40px; line-height: 1.1; max-width: 560px; }
+  .valid span { display: block; font-weight: 500; font-size: 28px; color: #4a5a7a; }
+  .call { background: #25a244; color: #fff; border-radius: 22px; padding: 18px 30px; font-weight: 800; font-size: 46px; box-shadow: 0 8px 0 #187a31; text-align: center; }
+  .call span { display: block; font-size: 24px; font-weight: 700; opacity: .9; }
+</style></head>
+<body>
+  <div class="rays"></div>
+  <header>
+    <div class="brand"><div class="mark">M</div><div>MarginMart<small>by K.D. Foods · Bhilai</small></div></div>
+    <div class="tag" id="tag"></div>
+  </header>
+  <div class="head"><div class="burst"><div class="big" id="big"></div><div class="sub" id="sub"></div></div></div>
+  <div class="lines" id="lines"></div>
+  <div class="foot">
+    <div class="valid" id="valid"></div>
+    <div class="call" id="call"></div>
+  </div>
+<script>
+  const d = JSON.parse(decodeURIComponent(escape(atob(new URLSearchParams(location.search).get('d') || 'e30='))))
+  const $ = (id) => document.getElementById(id)
+  const set = (id, v) => { $(id).textContent = v ?? '' }
+  set('tag', d.tag || 'ऑफर')
+  set('big', d.big || 'खास ऑफर!')
+  set('sub', d.sub || '')
+  // shrink the headline until it fits its yellow box (long words / many words)
+  const burst = document.querySelector('.burst'), big = $('big')
+  for (let s = 130; s > 52 && (big.scrollWidth > 820 || big.offsetHeight + $('sub').offsetHeight > 270); s -= 4) big.style.fontSize = s + 'px'
+  const L = $('lines')
+  ;(d.lines || []).slice(0, 5).forEach((t) => {
+    const r = document.createElement('div'); r.className = 'line'
+    const i = document.createElement('i'); i.textContent = '✓'
+    const s = document.createElement('span'); s.textContent = t
+    r.append(i, s); L.append(r)
+  })
+  // few lines => bigger text; many lines => smaller, so the list always fits between the headline and the footer
+  const n = (d.lines || []).length
+  const size = n <= 2 ? 62 : n === 3 ? 56 : n === 4 ? 50 : 46
+  L.querySelectorAll('.line').forEach((r) => { r.style.fontSize = size + 'px' })
+  for (let s = size; s > 30 && L.scrollHeight > L.clientHeight + 1; s -= 2) L.querySelectorAll('.line').forEach((r) => { r.style.fontSize = s + 'px' })
+  $('valid').innerHTML = ''
+  const v = document.createElement('div'); v.textContent = d.valid || 'आज ही ऑर्डर करें'
+  const vs = document.createElement('span'); vs.textContent = d.validSub || 'MarginMart ऐप या WhatsApp'
+  $('valid').append(v, vs)
+  $('call').innerHTML = `${(d.phone || '96300 12636').replace(/[<>&]/g, '')}<span>ऑर्डर के लिए कॉल / WhatsApp</span>`
+</script>
+</body></html>

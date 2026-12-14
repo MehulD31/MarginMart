@@ -42,7 +42,7 @@ const MENU = [
 const COMMANDS = [
   ['menu', 'Sab buttons'], ['sale', 'Sale likho'], ['aaj', 'Aaj ka hisaab'], ['kal', 'Kal ka hisaab'], ['week', 'Hafte ka report'],
   ['due', 'Udhaar (naam bhi likh sakte ho)'], ['stock', 'Stock (item ka naam bhi)'], ['order', 'Pepsi ko kya mangana hai'],
-  ['sleeping', 'Jo dukane order nahi kar rahi'], ['paisa', 'Kiske account me company ka paisa'], ['ask', 'Kuch bhi poochho'], ['check', 'System check'],
+  ['poster', 'Apne offer ka poster banao'], ['sleeping', 'Jo dukane order nahi kar rahi'], ['paisa', 'Kiske account me company ka paisa'], ['ask', 'Kuch bhi poochho'], ['check', 'System check'],
 ]
 const HELP = [
   'Main KD Foods ka assistant hun. Seedha Hindi/Hinglish me likho, slash zaroori nahi:',
@@ -56,6 +56,7 @@ const HELP = [
   '',
   '🧾 Sale: /sale likho (buttons), ya ek line: /sale Sharma Kirana: sting 50 @495, cash. Ya voice note bhejo.',
   '📢 Pepsi scheme: Pepsi wale ka message yahan paste/forward karo → matlab + poster + ✅ Approve.',
+  '🖼 Apna offer: /poster Sting peti ₹20 kam, 20 Dec tak → poster + caption + ✅ post button.',
   '',
   'Main aapas ki baat-cheet pe jawab nahi deta. Mujhse baat karni ho to "bot ..." se shuru karo ya mere message pe reply karo.',
   'Roz apne aap: 8:00 subah ka plan · 21:30 din ka hisaab · Monday hafte ka report.',

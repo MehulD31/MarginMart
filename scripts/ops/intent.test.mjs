@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { detectIntent } from '../../api/_intent.js'
+import { detectIntent, posterRequest } from '../../api/_intent.js'
 
 const k = (t, o) => detectIntent(t, o).kind
+
+describe('posterRequest: poster from the owner\'s own offer text', () => {
+  it('/poster with text', () => expect(posterRequest('/poster Sting peti 20 kam, 20 Dec tak')).toEqual({ text: 'Sting peti 20 kam, 20 Dec tak' }))
+  it('/poster@bot with text', () => expect(posterRequest('/poster@kdbot Dew 10 kam')?.text).toBe('Dew 10 kam'))
+  it('bare /poster', () => expect(posterRequest('/poster')).toEqual({ text: '' }))
+  it('plain: poster banao', () => expect(posterRequest('poster banao: Sting peti 20 kam 20 Dec tak')?.text).toBe('Sting peti 20 kam 20 Dec tak'))
+  it('plain: poster chahiye', () => expect(posterRequest('is offer ka poster chahiye Dew 10 kam')).not.toBeNull())
+  it('chit-chat and Pepsi schemes are not poster requests', () => {
+    expect(posterRequest('poster achha laga')).toBeNull()
+    expect(posterRequest('Sting 250ml PET scheme Rs 20 per case off valid 10-15 Nov')).toBeNull()
+    expect(posterRequest('aaj ka hisaab')).toBeNull()
+  })
+})
 
 describe('detectIntent: owners chatting is ignored', () => {
   for (const t of ['ok', 'theek hai', 'kal milte hain', 'haan bhai', '👍', 'truck nikal gaya', 'Sharma ji aaye the'])

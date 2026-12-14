@@ -9,6 +9,7 @@
 import { handleSaleMessage, handleSaleTap, handleSaleVoice } from './_sale.js'
 import { getState, handleKharcha, handleOpsCommand, handleOpsTap, handleSocialReply, handleText, setState } from './_ops.js'
 import { mediaOf, tooBig } from '../scripts/ops/media.mjs'
+import { posterRequest } from './_intent.js'
 
 // Values are trimmed so a stray newline in a Vercel variable can never break a token or a comparison.
 const env = new Proxy({}, { get: (_, k) => String(process.env[k] ?? '').trim() })
@@ -88,6 +89,18 @@ export default async function handler(req, res) {
     // Counter sales: "/sale" and anything typed while a sale is open.
     if (await handleSaleMessage(msg)) return res.status(200).end()
     const ctx = { dispatch, getState, setState }
+    // "/poster <offer text>" (or "poster banao ..."): a poster from the owner's own offer, preview with the post buttons (poster.mjs on GitHub).
+    const pr = posterRequest(text)
+    if (pr) {
+      const offer = (pr.text || String(msg.reply_to_message?.text ?? msg.reply_to_message?.caption ?? '')).trim()
+      if (offer.length < 8) {
+        await tg('sendMessage', { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: '🖼 Poster ke liye offer likho, jaise:\n/poster Sting 600ml peti ₹20 kam, Aquafina 1L ₹10 kam, 20 December tak\n\nYa apne offer message ka reply karke /poster likho.' })
+        return res.status(200).end()
+      }
+      await tg('sendMessage', { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: '⏳ Poster bana raha hun, 1-2 minute me preview yahin aayega…' })
+      await dispatch({ mode: 'poster', task: offer.slice(0, 1500), who: msg.from.first_name ?? '' })
+      return res.status(200).end()
+    }
     // Menu, instant answers and /ask (no GitHub run): /menu /aaj /kal /week /due /stock /order /sleeping /ask.
     if (await handleOpsCommand(msg, text, ctx)) return res.status(200).end()
     // /check = full system check (needs GitHub, so it runs the watchdog job).

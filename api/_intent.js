@@ -16,6 +16,21 @@ const PEPSI_WORDS = /\b(pepsi|7\s?up|mirinda|dew|mountain|sting|slice|tropicana|
 const ADDRESSED = /^(bot|kd\s*bot|kdbot|hey bot|ok bot)\b|@\w*bot\b/i
 const QUESTION = /\?|\b(kya|kitna|kitni|kitne|kaun|kaunsa|kaunsi|kab|kaise|kyun|kyon|kahan|batao|bata do|bataiye|how|what|which|when|why|who)\b/i
 
+/**
+ * The owner wants a poster made from their own offer text: "/poster <text>", or a plain message with "poster" and a make-word
+ * ("poster banao: ..."). Returns { text } (the offer, may be '' when only the command was sent) or null when it is not a poster request.
+ * Pepsi scheme messages are not affected: those never say "poster banao".
+ */
+export function posterRequest(text) {
+  const t = String(text ?? '').trim()
+  const cmd = /^\/poster(?:@\w+)?\b[\s:,-]*/i.exec(t)
+  if (cmd) return { text: t.slice(cmd[0].length).trim() }
+  if (/\bposter\b|पोस्टर/i.test(t) && /\b(banao|bana\s*do|bana\s*de|bnao|banana|banado|bana\s*dena|chahiye|chaiye|make|create)\b|बना/i.test(t)) {
+    return { text: t.replace(/\b(bot\s*)?(ek\s+)?(iska\s+|iski\s+|is\s+ka\s+)?poster\s*(bana\s*do|bana\s*de|banao|bnao|banado|chahiye|chaiye|make|create)?\b[\s:,-]*/i, '').trim() || t }
+  }
+  return null
+}
+
 export function detectIntent(text, { forwarded = false, replyToBot = false } = {}) {
   const t = String(text ?? '').trim()
   if (!t) return { kind: 'ignore' }
