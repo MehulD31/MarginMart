@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dayReportLines, istDay, parseAnalytics, parseRvd, parseTrip, parseWaypoints, stopAlerts } from './fleet.mjs'
+import { badFix, dayReportLines, istDay, parseAnalytics, parseRvd, parseTrip, parseWaypoints, stopAlerts } from './fleet.mjs'
 
 // shapes copied from the real Euler reply for Vehicle 1 on 7 Dec 2026 (scripts/fleet/probe.mjs)
 const trip = { trip_id: '388209986720763904', trip_ended: true, last_moved_at: 1796626873, imei: '866738083071272',
@@ -62,6 +62,23 @@ describe('fleet trips', () => {
     const r = stopAlerts(null, { imei: '1', reg_no: 'X', lat: 21.25, lng: 81.70, seen_at: '2026-12-07T06:30:00Z' }, { godown, now: new Date('2026-12-07T06:30:00Z') })
     expect(r.alerts.map((a) => [a.job, a.key])).toEqual([['fleet-far', '1:2026-12-07']])
     expect(r.alerts[0].text).toContain('31 km door')
+  })
+  it('13 Dec: a whole-number coordinate is a GPS glitch, no "42 km door" alert', () => {
+    expect(badFix(21.223539, 81)).toBe(true)
+    expect(badFix(21.2235, 81.3919)).toBe(false)
+    expect(parseRvd({ data: { imei: '1', location: { coordinate: { latitude: 21.223539352417, longitude: 81 } } } })).toMatchObject({ lat: null, lng: null })
+    const godown = { lat: 21.23235, lng: 81.40525 }, noon = new Date('2026-12-13T09:07:00Z')
+    expect(stopAlerts(null, { imei: '1', reg_no: 'X', lat: 21.223539, lng: 81, seen_at: noon.toISOString() }, { godown, now: noon }).alerts).toEqual([])
+  })
+  it('13 Dec: no "khadi hai" alert at a known stop (Vehicle 3 parks there daily)', () => {
+    const godown = { lat: 21.23235, lng: 81.40525 }, places = [{ name: 'Regular stop', lat: 21.2237, lng: 81.392 }]
+    const t0 = new Date('2026-12-13T04:00:00Z'), t1 = new Date('2026-12-13T04:45:00Z')
+    const r0 = stopAlerts(null, { imei: '1', reg_no: 'X', lat: 21.22354, lng: 81.39248, seen_at: t0.toISOString() }, { godown, places, now: t0 })
+    const r1 = stopAlerts(r0.still, { imei: '1', reg_no: 'X', lat: 21.22355, lng: 81.39247, seen_at: t1.toISOString() }, { godown, places, now: t1 })
+    expect(r1.alerts).toEqual([])
+    // the same stop without the known place still alerts
+    const r2 = stopAlerts(r0.still, { imei: '1', reg_no: 'X', lat: 21.22355, lng: 81.39247, seen_at: t1.toISOString() }, { godown, now: t1 })
+    expect(r2.alerts.map((a) => a.job)).toEqual(['fleet-long-stop'])
   })
   it("drops Euler's 6553.5 km 'no reading' range", () => {
     expect(parseRvd({ data: { distance: { range: 6553.5 }, imei: '1' } }).range_km).toBeNull()

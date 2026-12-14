@@ -98,8 +98,9 @@ async function main() {
     return
   }
   const shops = (await db('shop?active=eq.true&lat=not.is.null&select=lat,lng&limit=5000')).map((s) => ({ lat: Number(s.lat), lng: Number(s.lng) }))
-  const [st] = await db('settings?select=godown_lat,godown_lng&limit=1')
+  const [st] = await db('settings?select=godown_lat,godown_lng,fleet_places&limit=1')
   const godown = st?.godown_lat != null ? { lat: Number(st.godown_lat), lng: Number(st.godown_lng) } : null
+  const places = Array.isArray(st?.fleet_places) ? st.fleet_places : []      // known stops: no "khadi hai" alert there
   const still = new Map()
   const end = Date.now() + RUN_MIN * 60000
   let list = [], listAt = 0, fails = 0, tripsAt = 0, tripFails = 0
@@ -117,7 +118,9 @@ async function main() {
       for (const v of list) {
         const row = parseRvd(await get('v6/rvd', { imei: v.imei }), { imei: v.imei, euler_id: v.id, reg_no: v.v_reg_num, model: v.v_model })
         if (!row.imei) continue
-        await db('fleet_vehicle?on_conflict=imei', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(row) })
+        // no usable fix (GPS glitch / none): keep the last good position on the page instead of blanking it
+        const { lat, lng, ...rest } = row
+        await db('fleet_vehicle?on_conflict=imei', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(lat == null || lng == null ? rest : { ...rest, lat, lng }) })
         if (isNewPoint(seen.get(row.imei), row) && movedEnough(lastPos.get(row.imei), row)) {
           await db('fleet_point?on_conflict=imei,at', { method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
             body: JSON.stringify({ imei: row.imei, at: row.seen_at, lat: row.lat, lng: row.lng, speed: row.speed, soc: row.soc }) })
@@ -128,7 +131,7 @@ async function main() {
         for (const a of alertsFor({ ...row, label })) await alertOnce(a.job, a.key, a.text)
         // long stop away from every shop and the godown, or far from the godown (only trucks linked to one of ours)
         if (names.get(row.imei)) {
-          const r = stopAlerts(still.get(row.imei), row, { shops, godown, label })
+          const r = stopAlerts(still.get(row.imei), row, { shops, godown, places, label })
           still.set(row.imei, r.still)
           for (const a of r.alerts) await alertOnce(a.job, a.key, a.text)
         }

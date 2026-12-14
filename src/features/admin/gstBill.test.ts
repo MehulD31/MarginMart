@@ -54,6 +54,10 @@ describe('GST bill', () => {
     expect(h).not.toContain('Fortifit')
     expect(h).toContain('Chhattisgarh ( 22 )')
     expect(invoiceHtml(bill({ status: 'cancelled', cancel_reason: 'wrong shop' }), seller)).toContain('CANCELLED: wrong shop')
+    // stamp + signature when there is one; anything that is not a PNG data URL is ignored
+    expect(invoiceHtml(bill(), { ...seller, signature: 'data:image/png;base64,iVBORw0KGgo=' })).toContain('<img class="stamp" src="data:image/png;base64,iVBORw0KGgo="')
+    expect(invoiceHtml(bill(), { ...seller, signature: 'javascript:alert(1)' })).not.toContain('<img')
+    expect(h).not.toContain('<img')
   })
   it('GSTIN check digit (vendored validator)', () => {
     expect(validateGstin('22CLYPD2589N1ZC').valid).toBe(true)

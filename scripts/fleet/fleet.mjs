@@ -15,7 +15,8 @@ export function parseRvd(j, fallback = {}) {
     euler_id: fallback.euler_id ?? null,
     reg_no: d.meta?.registration_number ?? fallback.reg_no ?? '',
     model: d.meta?.vehicle_type ?? fallback.model ?? null,
-    lat: num(c.latitude), lng: num(c.longitude), heading: num(d.location?.heading),
+    // a whole-number coordinate is a GPS glitch (13 Dec: lng exactly 81 put Vehicle 3 "42 km" away): treat it as no fix
+    ...(badFix(num(c.latitude), num(c.longitude)) ? { lat: null, lng: null } : { lat: num(c.latitude), lng: num(c.longitude) }), heading: num(d.location?.heading),
     // Euler sends 6553.5 (65535 / 10, "no reading") for range at times; a Turbo's range is ~150 km, so anything above 1000 is no reading
     speed: num(d.speed), soc: num(d.battery?.soc), range_km: num(d.distance?.range) != null && num(d.distance?.range) < 1000 ? num(d.distance?.range) : null,
     km_today: num(d.distance?.today), odo: num(d.distance?.odo),
@@ -62,6 +63,12 @@ export const FAR_KM = 25                 // further than this from the godown ->
 export const STILL_M = 80                // within this many metres counts as "not moved"
 const NEAR_SHOP_M = 100, NEAR_GODOWN_M = 200
 
+/** A GPS fix that cannot be real: a missing part or a whole-number latitude / longitude (the tracker dropped the decimals). */
+export const badFix = (lat, lng) => lat == null || lng == null || Number.isInteger(lat) || Number.isInteger(lng)
+/** Known stops (settings.fleet_places: charging / parking / a second depot). No "khadi hai" alert there. Default 200 m. */
+export const PLACE_M = 200
+export const nearPlace = (places, here) => (places ?? []).find((p) => p?.lat != null && p?.lng != null && dist({ lat: Number(p.lat), lng: Number(p.lng) }, here) <= Number(p.radius_m ?? PLACE_M))
+
 /** Metres between two points. */
 export function dist(a, b) {
   const R = 6371000, r = Math.PI / 180
@@ -72,8 +79,8 @@ export function dist(a, b) {
 
 /** Stop + area alerts for one reading during the working day (06:00-22:00 IST). `still` = { lat, lng, since } kept per truck by the
  * caller; returns the new `still` and the alerts (each sent once: job + key). Night moves are handled by alertsFor. */
-export function stopAlerts(prev, row, { shops = [], godown = null, label, now = new Date() } = {}) {
-  if (row.lat == null || row.lng == null) return { still: prev, alerts: [] }
+export function stopAlerts(prev, row, { shops = [], godown = null, places = [], label, now = new Date() } = {}) {
+  if (badFix(row.lat, row.lng)) return { still: prev, alerts: [] }
   const here = { lat: row.lat, lng: row.lng }
   const still = prev && dist(prev, here) <= STILL_M ? prev : { ...here, since: (row.seen_at ?? now.toISOString()) }
   const alerts = []
@@ -84,7 +91,7 @@ export function stopAlerts(prev, row, { shops = [], godown = null, label, now = 
   const link = mapLink(row.lat.toFixed(5), row.lng.toFixed(5))
   const nearGodown = godown?.lat != null && dist(godown, here) <= NEAR_GODOWN_M
   const mins = (now.getTime() - Date.parse(still.since)) / 60000
-  if (!nearGodown && mins >= LONG_STOP_MIN && !shops.some((s) => dist(s, here) <= NEAR_SHOP_M)) {
+  if (!nearGodown && !nearPlace(places, here) && mins >= LONG_STOP_MIN && !shops.some((s) => dist(s, here) <= NEAR_SHOP_M)) {
     alerts.push({ job: 'fleet-long-stop', key: `${row.imei}:${still.since}`,
       text: `⏸ ${name} ${Math.round(mins)} minute se ek jagah khadi hai, paas me koi dukaan ya godown nahi. Location: ${link}` })
   }

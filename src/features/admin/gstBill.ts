@@ -17,6 +17,8 @@ export interface Seller {
   name: string; gstin: string; address: string; contact: string | null; phone: string | null; email: string | null
   state_code: string; state_name: string; terms: string | null
   bank: { bank: string; branch: string; name: string; account: string; ifsc: string } | null
+  /** stamp + signature PNG as a data URL (gst_signature table, staff only) */
+  signature?: string | null
 }
 
 const rupees = (paise: number) => (paise / 100).toFixed(2)
@@ -97,7 +99,8 @@ export function invoiceHtml(b: GstBill, s: Seller, copies: string[] = ['ORIGINAL
       <tr><td>Total Tax</td><td class="r">${inr(t.totalTaxPaise)}</td></tr><tr><td>Round Off</td><td class="r">${inr(t.roundOffPaise)}</td></tr>
       <tr class="grand"><td>Total Amount After Tax</td><td class="r">&#8377;${inr(t.grandTotalPaise)}</td></tr></table>
       <div class="c small">(E &amp; O.E.)</div><div class="small">Certified that the particulars given above are true and correct.</div>
-      <div class="sign">For ${esc(s.name)}<br><br><br>Authorised Signatory</div></td></tr></table>
+      <div class="sign">For ${esc(s.name)}${s.signature && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(s.signature)
+    ? `<br><img class="stamp" src="${s.signature}" alt="Stamp and signature">` : '<br><br><br>'}<br>Authorised Signatory</div></td></tr></table>
 </section>`
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(b.number)} · ${esc(b.buyer.name)}</title><style>
 @page { size: A4; margin: 10mm; }
@@ -109,7 +112,7 @@ td, th { padding: 4px 6px; vertical-align: top; } .items th, .items td { border:
 .name { font-size: 20px; font-weight: 700; } .contact { text-align: right; white-space: nowrap; } .title { font-size: 14px; font-weight: 700; letter-spacing: 1px; }
 .bar td { border-top: 1px solid #333; } .lbl { font-weight: 700; margin-bottom: 4px; } .party b, .tot td:first-child { display: inline-block; min-width: 108px; }
 .tot td { padding: 3px 0; } .grand td { font-weight: 700; font-size: 13px; border-top: 1px solid #333; } .small { font-size: 9.5px; }
-.sign { text-align: right; margin-top: 14px; font-weight: 700; } .terms { margin-top: 10px; font-weight: 700; } .cancel { color: #b91c1c; font-weight: 700; margin-top: 6px; }
+.sign { text-align: right; margin-top: 14px; font-weight: 700; } .stamp { height: 80px; width: auto; margin: 4px 0; } .terms { margin-top: 10px; font-weight: 700; } .cancel { color: #b91c1c; font-weight: 700; margin-top: 6px; }
 </style></head><body>${copies.map(page).join('')}</body></html>`
 }
 
