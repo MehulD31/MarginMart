@@ -43,6 +43,15 @@ describe('fleet day', () => {
     expect(Math.round(s.stopMin)).toBe(42)          // 6 min at the shop + 36 min parked
     expect(Math.round(s.salesPerKm! / 100)).toBe(973)
   })
+  it('a billed shop passed within 80 m for under 3 minutes is a quick stop; an unbilled one is not', () => {
+    // one GPS point 40 m from Gupta Store (s2), nothing else near it
+    const t1 = trip('a', '2026-12-07T08:00:00Z', '2026-12-07T08:30:00Z', { waypoints: [wp(0, 21.2100, 81.3700), wp(10, 21.22036, 81.3900), wp(20, 21.2500, 81.4200)] })
+    const plan = { id: 'p', route: 'V1', status: 'out', driver: null, loaded: 1, sold: 1, returned: 0, bills: 1, sales_paise: 1000, bill_shops: ['s2'] }
+    const quick = timeline({ trips: [t1], plan }, shops, godown).filter((e) => e.kind === 'stop' && e.place.shopId === 's2')
+    expect(quick).toHaveLength(1)
+    expect(quick[0]).toMatchObject({ quick: true, min: 0, place: { kind: 'shop', name: 'Gupta Store', billed: true } })
+    expect(timeline({ trips: [t1], plan: null }, shops, godown).some((e) => e.kind === 'stop' && e.place.shopId === 's2')).toBe(false)
+  })
   it('route coverage: visited, missed and shops from other routes', () => {
     const rs = [{ ...shops[0], route_id: 'r1' }, { ...shops[1], route_id: 'r1' }, { id: 's3', name: 'Other', lat: 21.30, lng: 81.30, route_id: 'r2' }]
     const t1 = trip('a', '2026-12-07T08:00:00Z', '2026-12-07T08:54:00Z', { waypoints: [wp(10, 21.2306, 81.4339), wp(14, 21.23061, 81.43391)] })

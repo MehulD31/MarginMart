@@ -35,7 +35,7 @@ export interface Shop { id: string; name: string; lat: number; lng: number }
 export interface Place { kind: 'godown' | 'shop' | 'other'; name: string | null; shopId?: string; billed?: boolean; metres?: number }
 export type Event =
   | { kind: 'trip'; n: number; trip: Trip; min: number; moveMin: number; avgKmh: number | null; socUsed: number | null }
-  | { kind: 'stop'; parked: boolean; from: string; to: string; min: number; lat: number; lng: number; place: Place; addr: string | null }
+  | { kind: 'stop'; parked: boolean; from: string; to: string; min: number; lat: number; lng: number; place: Place; addr: string | null; quick?: boolean }
 
 export const STOP_RADIUS_M = 60, STOP_MIN_MIN = 3, PARK_MIN_MIN = 2, SHOP_MATCH_M = 80, GODOWN_MATCH_M = 150, MERGE_GAP_MIN = 10, BILLED_PREFER_M = 40
 
@@ -113,6 +113,20 @@ export function timeline(v: Pick<FleetVehicle, 'trips' | 'plan'>, shops: Shop[],
       out[out.length - 1] = { ...prev, to: e.to, min: prev.min + e.min, parked: prev.parked || e.parked, addr: prev.addr ?? e.addr }
     } else out.push(e)
   }
+  // A billed shop with a saved location that the truck passed within SHOP_MATCH_M but never stayed 3 minutes at is a quick drop
+  // (owner, 14 Dec 2026: Satguru Daily Needs on 11 Dec, one GPS point 61 m away). It still gets a pin, marked quick.
+  const seen = new Set(out.flatMap((e) => (e.kind === 'stop' && e.place.kind === 'shop' && e.place.shopId ? [e.place.shopId] : [])))
+  for (const s of shops) {
+    if (!billed.has(s.id) || seen.has(s.id)) continue
+    let best: { at: string; lat: number; lng: number; m: number } | null = null
+    for (const t of trips) for (const w of t.waypoints ?? []) {
+      const m = metres(w[1], w[2], s.lat, s.lng)
+      if (m <= SHOP_MATCH_M && (!best || m < best.m)) best = { at: w[0], lat: w[1], lng: w[2], m }
+    }
+    if (best) out.push({ kind: 'stop', parked: false, from: best.at, to: best.at, min: 0, lat: best.lat, lng: best.lng, quick: true,
+      place: { kind: 'shop', name: s.name, shopId: s.id, billed: true, metres: Math.round(best.m) }, addr: null })
+  }
+  out.sort((a, b) => at(a) - at(b))
   return out
 }
 

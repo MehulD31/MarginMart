@@ -21,7 +21,7 @@ const TRIP_COLORS = ['#2563eb', '#9333ea', '#0891b2', '#db2777', '#4f46e5', '#0f
 const todayIST = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 const shift = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10)
 const time = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' }) : '—')
-const hm = (m: number) => (m < 60 ? `${Math.round(m)}m` : `${Math.floor(m / 60)}h ${Math.round(m % 60)}m`)
+const hm = (m: number) => (m < 1 ? '<1m' : m < 60 ? `${Math.round(m)}m` : `${Math.floor(m / 60)}h ${Math.round(m % 60)}m`)
 const km1 = (n: number | null | undefined) => (n == null ? '—' : `${Math.round(n * 10) / 10}`)
 const rupees = (p: number) => formatPaise(Math.round(p / 100) * 100)
 const shortAddr = (a: string | null) => (a ? a.replace(/^[0-9A-Z]{4}\+[0-9A-Z]{2,3},\s*/, '').split(',').slice(0, 2).join(',') : null)
@@ -248,7 +248,8 @@ function BusinessCard({ v, s, events }: { v: FleetVehicle; s: ReturnType<typeof 
   const { t } = useTranslation()
   const p = v.plan!
   // which billed shops the GPS really saw a stop at (matched by name; bill_list has names only)
-  const seen = new Set(events.flatMap((e) => (e.kind === 'stop' && e.place.kind === 'shop' && e.place.billed && e.place.name ? [e.place.name] : [])))
+  const seen = new Set(events.flatMap((e) => (e.kind === 'stop' && !e.quick && e.place.kind === 'shop' && e.place.billed && e.place.name ? [e.place.name] : [])))
+  const quick = new Set(events.flatMap((e) => (e.kind === 'stop' && e.quick && e.place.name ? [e.place.name] : [])))
   return (
     <div className="card stack" style={{ gap: 8 }} data-testid="fleet-business">
       <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}><b>{t('fleet.b.title', { r: p.route })}</b>{p.driver && <span className="cell-sub">{t('fleet.b.driver', { d: p.driver })}</span>}</div>
@@ -264,7 +265,7 @@ function BusinessCard({ v, s, events }: { v: FleetVehicle; s: ReturnType<typeof 
       {(v.plans ?? []).length > 1 && <div className="cell-sub" data-testid="fleet-plans">{t('fleet.b.many', { n: v.plans!.length })}: {v.plans!.map((x) => t('fleet.b.one', { at: time(x.at), c: casesNum(x.loaded), s: rupees(x.sales_paise) })).join(' · ')}</div>}
       {/* who the bills went to; a shop with no map location can't be matched to a stop, so say so */}
       {(p.bill_list ?? []).length > 0 && <ul className="plain-list stack" style={{ gap: 4 }} data-testid="fleet-bills">{p.bill_list!.map((b, i) => (
-        <li key={i} className="row-between" style={{ gap: 8 }}><span>{b.shop}{!b.located ? <span className="cell-sub"> · {t('fleet.b.noPin')}</span> : seen.has(b.shop) ? <span className="cell-sub text-ok"> · {t('fleet.b.onMap')}</span> : <span className="cell-sub text-warn"> · {t('fleet.b.noStop')}</span>}</span><b className="num">{rupees(b.total_paise)}</b></li>))}</ul>}
+        <li key={i} className="row-between" style={{ gap: 8 }}><span>{b.shop}{!b.located ? <span className="cell-sub"> · {t('fleet.b.noPin')}</span> : seen.has(b.shop) ? <span className="cell-sub text-ok"> · {t('fleet.b.onMap')}</span> : quick.has(b.shop) ? <span className="cell-sub text-ok"> · {t('fleet.b.quick')}</span> : <span className="cell-sub text-warn"> · {t('fleet.b.noStop')}</span>}</span><b className="num">{rupees(b.total_paise)}</b></li>))}</ul>}
     </div>)
 }
 
