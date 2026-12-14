@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { DateField } from '../../shared/ui/DateField'
-import { addDays, bankChoices, chequeProblem, useCheques, type ChequeDraft } from './cheque'
+import { addDays, bankChoices, chequeProblem, type ChequeDraft } from './cheque'
+import { useCheques } from './chequeData'
 
 /** Cheque number, bank, date and name on the cheque. Used by the parchi form and Khata "receive payment" (owner, 14 Dec 2026).
  *  Phone first: the bank is one tap (the shop's own banks first), the date is one tap for the usual post-dated gaps. */

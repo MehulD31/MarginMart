@@ -1,8 +1,6 @@
-// Cheques (owner, 14 Dec 2026). Pure helpers, unit-tested in cheque.test.ts; the rules match cheque_receive() in
-// supabase/migrations/20261214000100_cheques.sql so the form says what the database would refuse before saving.
-import { useQuery } from '@tanstack/react-query'
-import { supabase } from '../../shared/api/supabase'
-import { must } from '../../shared/api/db'
+// Cheques (owner, 14 Dec 2026). Pure helpers (no database import, so CI tests run without keys), unit-tested in
+// cheque.test.ts; the rules match cheque_receive() in supabase/migrations/20261214000100_cheques.sql so the form says what
+// the database would refuse before saving. The data hook is in chequeData.ts.
 
 export type PayMode = 'cash' | 'upi' | 'cheque'
 export type ChequeStatus = 'in_hand' | 'deposited' | 'cleared' | 'bounced' | 'returned'
@@ -65,9 +63,3 @@ export function bankChoices(cheques: Pick<Cheque, 'shop_id' | 'bank'>[], shopId:
 }
 
 export const CHEQUE_KEYS = ['cheques', 'ledger', 'credit-status', 'khata-list', 'khata-open', 'counter-sales']
-export const useCheques = (refetch = false) => useQuery({
-  queryKey: ['cheques'],
-  queryFn: () => must<Cheque[]>(supabase.rpc('cheques_list')),
-  refetchInterval: refetch ? 120_000 : false,
-  staleTime: 30_000,
-})

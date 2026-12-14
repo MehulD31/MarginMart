@@ -7,7 +7,8 @@ import { formatPaise } from '../../shared/money'
 import { errorMessage } from '../../shared/ui/errors'
 import { useRemembered } from '../../shared/ui/draft'
 import { Alert, Empty, PageHeader, Skeleton, type Msg } from '../../shared/ui/kit'
-import { CHEQUE_KEYS, dateState, tabOf, useCheques, type Cheque, type ChequeTab } from './cheque'
+import { CHEQUE_KEYS, dateState, tabOf, type Cheque, type ChequeTab } from './cheque'
+import { useCheques } from './chequeData'
 import { MONEY_KEYS, useMoneyAccounts } from './money'
 
 // Cheques (owner, 14 Dec 2026): every cheque from a parchi or a khata payment, from received to cleared. One tap moves it on:
