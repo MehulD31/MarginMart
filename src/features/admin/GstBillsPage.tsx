@@ -6,8 +6,8 @@ import { supabase } from '../../shared/api/supabase'
 import { errorMessage } from '../../shared/ui/errors'
 import { DateField } from '../../shared/ui/DateField'
 import { Alert, Empty, PageHeader, Skeleton, type Msg } from '../../shared/ui/kit'
-import { computeBill, inr, shareText, type GstBill, type Seller } from './gstBill'
-import { GST_KEYS, printBill, useGstBills, useGstSeller } from './gstBillData'
+import { computeBill, inr, type GstBill, type Seller } from './gstBill'
+import { GST_KEYS, gstWhatsAppLink, printBill, useGstBills, useGstSeller } from './gstBillData'
 import { todayIST } from './opsData'
 
 // GST bills (owner, 14 Dec 2026): every KD Foods tax invoice made from a parchi. Print (Save as PDF), WhatsApp the shop,
@@ -62,7 +62,6 @@ function Row({ b, seller }: { b: GstBill; seller?: Seller }) {
     setCancelling(false)
     for (const k of GST_KEYS) void qc.invalidateQueries({ queryKey: [k] })
   }
-  const phone = (b.buyer.phone ?? '').replace(/\D/g, '').slice(-10)
   return (
     <li className={`card stack ${b.status === 'cancelled' ? 'dim' : ''}`} style={{ gap: 8 }} data-testid="gst-row">
       <div className="row-between" style={{ gap: 8, alignItems: 'flex-start' }}>
@@ -79,7 +78,7 @@ function Row({ b, seller }: { b: GstBill; seller?: Seller }) {
       {b.status === 'cancelled' && b.cancel_reason && <p className="cell-sub" style={{ margin: 0 }}>{t('gst.cancelledWhy', { r: b.cancel_reason })}</p>}
       {!cancelling && <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
         <button type="button" className="btn-sm" disabled={!seller} onClick={() => seller && printBill(b, seller)}><Printer size={16} aria-hidden="true" />{t('gst.printPdf')}</button>
-        {seller && <a className="btn-sm" href={`https://wa.me/${phone ? `91${phone}` : ''}?text=${encodeURIComponent(shareText(b, seller.gstin))}`} target="_blank" rel="noreferrer">
+        {seller && <a className="btn-sm" href={gstWhatsAppLink(b, seller.gstin)} target="_blank" rel="noreferrer">
           <MessageCircle size={16} aria-hidden="true" />WhatsApp</a>}
         {b.status === 'issued' && <button type="button" className="btn-sm ghost" onClick={() => setCancelling(true)}>{t('gst.cancel')}</button>}
       </div>}
