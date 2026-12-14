@@ -18,6 +18,7 @@ import { useConfirm } from '../../shared/ui/confirm'
 import { addDays, todayIST, useDrivers, useLocaleDate } from './opsData'
 import { CounterSaleForm, type CounterBill } from './CounterSaleForm'
 import { PayBadge } from './PayBadge'
+import { DeleteButton } from '../../shared/ui/DeleteButton'
 import { refreshTrips, stageOf, useTripHistory, sumBy, useTripBoard, useTripDetail, type Stage, type TripCard, type TripDetail, type TripOrder } from './trips'
 
 type Step = 'load' | 'unload' | 'bills' | 'close'
@@ -691,6 +692,10 @@ function BillsStep({ d, onGoClose }: { d: TripDetail; onGoClose: () => void }) {
                   <PayBadge total={b.total_paise} paid={b.paid_paise} mode={b.mode} /></div>
                 {!closed && <button type="button" className="btn-sm" data-testid="edit-trip-bill" onClick={() => { setEditing(b.id); void dayBills.refetch() }}>
                   <Pencil size={16} aria-hidden="true" />{t('common.edit')}</button>}
+                {/* owner 14 Dec 2026: delete a truck bill here too (admin only, asks first; not after the trip is closed and cash counted) */}
+                {!closed && <DeleteButton kind="counter_sale" id={b.id} name={b.number}
+                  invalidate={['trip-detail', 'trip-board', 'counter-sales', 'counter-catalog', 'stock', 'stock_move', 'month_stats']}
+                  onDone={(text) => { refreshTrips(qc); setMsg({ kind: 'success', text }) }} onError={(text) => setMsg({ kind: 'error', text })} />}
               </div>
             </li>))}</ul>)}
         <Pager p={pgBills} />
