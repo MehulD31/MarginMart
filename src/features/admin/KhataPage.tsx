@@ -16,6 +16,8 @@ import { Pager } from '../../shared/ui/Pager'
 import { usePaged } from '../../shared/ui/paging'
 import { MONEY_KEYS, useMoneyPayments } from './money'
 import { PaidIntoSelect } from './PaidIntoSelect'
+import { chequeProblem, emptyCheque, type ChequeDraft, type PayMode } from './cheque'
+import { ChequeFields } from './ChequeFields'
 
 interface Row { shop: Shop; balance: number; overdue: number; lastPay: string | null }
 
@@ -39,7 +41,7 @@ const useOpenItems = (shop?: string) => useQuery({
 })
 const istDay = (shift = 0) => { const d = new Date(Date.now() + shift * 86400000); return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) }
 
-interface PayDraft { action: string; mode: 'cash' | 'upi'; account: string; amount: string; ref: string; note: string }
+interface PayDraft { action: string; mode: PayMode; account: string; amount: string; ref: string; note: string; cheque?: ChequeDraft }
 export default function KhataPage() {
   const { t } = useTranslation()
   const list = useKhata()
@@ -163,7 +165,7 @@ function Received({ span, setSpan, q }: { span: number; setSpan: (n: number) => 
           <li key={p.kind + p.ref_id} className="row-between" style={{ gap: 12, padding: '12px 16px', alignItems: 'flex-start' }}>
             <div className="grow" style={{ minWidth: 0 }}>
               <div className="cell-title" style={{ overflowWrap: 'anywhere' }}>{p.shop}</div>
-              <div className="cell-sub">{p.kind === 'counter_sale' ? t('khata.received.atBill', { n: p.number }) : t('khata.received.later')} · {p.mode === 'upi' ? 'UPI' : t('driver.cash')}{p.account && p.account_kind !== 'cash' ? ` · ${p.account}` : ''}</div>
+              <div className="cell-sub">{p.kind === 'counter_sale' ? t('khata.received.atBill', { n: p.number }) : t('khata.received.later')} · {p.mode === 'upi' ? 'UPI' : p.mode === 'cheque' ? t('cheque.mode') : t('driver.cash')}{p.account && p.account_kind !== 'cash' ? ` · ${p.account}` : ''}</div>
               <div className="cell-sub">{new Date(p.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</div>
             </div>
             <strong className="num">{formatPaise(p.amount_paise)}</strong>
@@ -237,8 +239,17 @@ function ShopKhata({ shop }: { shop: Shop }) {
     return !error
   }
   const paise = rupeesToPaise(Number(amount) || 0)
+  // Cheque (owner, 14 Dec 2026): the khata goes down now; the Cheques page follows it until it clears (a bounce puts it back)
+  const today = istDay()
+  const cheque = draft.value.cheque ?? emptyCheque(today)
+  const chequeBad = mode === 'cheque' ? chequeProblem(cheque, today) : null
   const pay = async () => {
-    if (await run(() => supabase.rpc('record_payment_into', { p_action_id: draft.value.action, p_shop_id: shop.id, p_mode: mode, p_amount_paise: paise, p_upi_ref: ref || null, p_note: note || null, p_account: account || null }), t('khata.paymentSaved'))) {
+    const call = mode === 'cheque'
+      ? () => supabase.rpc('cheque_receive', { p_action: draft.value.action, p_shop: shop.id, p_amount: paise, p_no: cheque.no.trim(), p_bank: cheque.bank.trim(),
+        p_date: cheque.date, p_party: cheque.party.trim() || null, p_note: note || null, p_cash_sale: null })
+      : () => supabase.rpc('record_payment_into', { p_action_id: draft.value.action, p_shop_id: shop.id, p_mode: mode, p_amount_paise: paise, p_upi_ref: ref || null, p_note: note || null, p_account: account || null })
+    if (await run(call, t(mode === 'cheque' ? 'cheque.saved' : 'khata.paymentSaved'))) {
+      void qc.invalidateQueries({ queryKey: ['cheques'] })
       draft.discard(freshPay())
     }
   }
@@ -252,15 +263,18 @@ function ShopKhata({ shop }: { shop: Shop }) {
         <h2>{t('khata.recordPayment')}</h2>
         <DraftNote show={draft.restored} onFresh={() => draft.discard(freshPay())} />
         <fieldset className="days"><legend className="sr-only">{t('driver.payMode')}</legend>
-          {(['cash', 'upi'] as const).map((m) => <label key={m} className="day-toggle"><input type="radio" name="kmode" checked={mode === m} onChange={() => setMode(m)} /><span>{m === 'cash' ? t('driver.cash') : 'UPI'}</span></label>)}
+          {(['cash', 'upi', 'cheque'] as const).map((m) => <label key={m} className="day-toggle"><input type="radio" name="kmode" checked={mode === m} onChange={() => setMode(m)} data-testid={`kmode-${m}`} />
+            <span>{m === 'cash' ? t('driver.cash') : m === 'upi' ? 'UPI' : t('cheque.mode')}</span></label>)}
         </fieldset>
         <div className="form-grid">
-          <label className="field"><span>{t('driver.amountReceived')}</span><input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))} /></label>
+          <label className="field"><span>{mode === 'cheque' ? t('cheque.amount') : t('driver.amountReceived')}</span><input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))} /></label>
           {mode === 'upi' ? <label className="field"><span>{t('driver.upiRef')}</span><input maxLength={40} value={ref} onChange={(e) => setRef(e.target.value)} /></label>
             : <label className="field"><span>{t('khata.note')} <span className="hint">({t('common.optional')})</span></span><input maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} /></label>}
-          <PaidIntoSelect value={account} mode={mode} onChange={setAccount} id="khata-paid-into" />
+          {mode !== 'cheque' && <PaidIntoSelect value={account} mode={mode} onChange={setAccount} id="khata-paid-into" />}
         </div>
-        <div className="row"><button type="button" className="primary" disabled={busy || paise <= 0} onClick={() => void pay()}>{t('driver.saveCollection', { amount: formatPaise(paise) })}</button></div>
+        {mode === 'cheque' && <ChequeFields value={cheque} onChange={(c) => draft.set((p) => ({ ...p, cheque: c }))} shopId={shop.id} today={today} showErrors={paise > 0} />}
+        <div className="row"><button type="button" className="primary" disabled={busy || paise <= 0 || !!chequeBad} onClick={() => void pay()}>
+          {mode === 'cheque' ? t('cheque.save', { amount: formatPaise(paise) }) : t('driver.saveCollection', { amount: formatPaise(paise) })}</button></div>
       </div>
       {isAdmin && (
         <details className="card">

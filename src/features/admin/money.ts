@@ -5,7 +5,7 @@ import { must } from '../../shared/api/db'
 export type AccountKind = 'company' | 'personal' | 'cash'
 export interface MoneyAccount { id: string; name: string; kind: AccountKind; active: boolean; sort: number }
 export interface MoneyPayment {
-  kind: 'counter_sale' | 'payment'; ref_id: string; at: string; number: string; shop: string; mode: 'cash' | 'upi'
+  kind: 'counter_sale' | 'payment'; ref_id: string; at: string; number: string; shop: string; mode: 'cash' | 'upi' | 'cheque'
   amount_paise: number; account_id: string | null; account: string | null; account_kind: AccountKind | null; explicit: boolean
 }
 export interface Holding {

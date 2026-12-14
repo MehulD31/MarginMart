@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dayText, rs, smartText, stockText, weekText } from './report.mjs'
+import { bounceText, chequeText, dayText, rs, smartText, stockText, weekText } from './report.mjs'
 
 const empty = { day: '2026-11-08', counter: { bills: 0, cases: 0, total_paise: 0, cash_paise: 0, upi_paise: 0, margin_paise: 0, below_cost_lines: 0 },
   route: { bills: 0, cases: 0, total_paise: 0 }, collected: { cash_paise: 0, upi_paise: 0 }, top_items: [], trucks: [], open_orders_tomorrow: 0 }
@@ -63,6 +63,26 @@ describe('smartText', () => {
     expect(text).toContain('Supela')
   })
   it('says nothing when there are no bills', () => { expect(smartText({ kpi: { all: { bills: 0 } } })).toBeNull() })
+})
+
+describe('cheques (morning, events)', () => {
+  const x = (o) => ({ shop: 'Sao Kirana', amount_paise: 600000, bank: 'SBI', cheque_no: '123456', cheque_date: '2026-12-14', days: 0, ...o })
+  it('deposit today, date soon, not cleared, expiring', () => {
+    const t = chequeText({ deposit: [x(), x({ shop: 'Rainbow Bar', days: -2, cheque_date: '2026-12-12' })], soon: [x({ days: 1, cheque_date: '2026-12-15' })],
+      uncleared: [x({ shop: 'Punjab Bar' })], expiring: [x({ days: -85, cheque_date: '2026-09-20' })] })
+    expect(t).toContain('Aaj bank me jama karo (2 cheque, ₹12,000)')
+    expect(t).toContain('• Sao Kirana: ₹6,000 · SBI 123456')
+    expect(t).toContain('date 12 Dec nikal gayi (2 din)')
+    expect(t).toContain('15 Dec (kal)')
+    expect(t).toContain('clear hua?')
+    expect(t).toContain('3 mahine me cheque bekaar')
+    expect(t.startsWith('\n🏦')).toBe(true)
+  })
+  it('only a soon cheque: no blank line at the top of the block', () => { expect(chequeText({ deposit: [], soon: [x({ days: 2 })] }).startsWith('\n⏰')).toBe(true) })
+  it('nothing to do -> null', () => { expect(chequeText({ deposit: [], soon: [], uncleared: [], expiring: [] })).toBeNull(); expect(chequeText(null)).toBeNull() })
+  it('bounce alert puts it back on the khata', () => {
+    expect(bounceText(x({ reason: 'insufficient funds' }))).toContain('Cheque bounce: Sao Kirana · ₹6,000 · SBI 123456\nKaaran: insufficient funds')
+  })
 })
 
 describe('stock value (weekly)', () => {

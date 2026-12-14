@@ -19,17 +19,19 @@ import { refreshMoney } from './money'
 import { PaidIntoSelect } from './PaidIntoSelect'
 import { NewShopForm } from './NewShopForm'
 import { useTripDetail } from './trips'
+import { CHEQUE_KEYS, chequeProblem, emptyCheque, type ChequeDraft, type PayMode } from './cheque'
+import { ChequeFields } from './ChequeFields'
 
 export interface CounterLine { variant_id: string; item: string; qty: number; price_paise: number }
 export interface CounterBill {
   id: string; number: string; at: string; shop: string; shop_id: string; locality: string | null; phone: string | null; owner: string | null
-  mode: 'cash' | 'upi'; total_paise: number; paid_paise?: number; discount_paise?: number; by: string | null; voided: boolean; void_reason: string | null
+  mode: PayMode; total_paise: number; paid_paise?: number; discount_paise?: number; by: string | null; voided: boolean; void_reason: string | null
   margin_paise: number | null; lines: CounterLine[]; plan_id?: string | null; vehicle?: string | null
 }
 interface CatalogRow { variant_id: string; label: string; trade_paise: number; buy_paise: number | null; floor_paise: number | null; on_hand: number; units?: number }
 interface ShopRow { id: string; name: string; phone: string | null; locality: string | null; owner_name: string | null }
 interface Line { variant_id: string; qty: number; rate: string }
-interface SaleDraft { action: string; shop: ShopRow | null; lines: Line[]; mode: 'cash' | 'upi'; account: string; discount: string; pay?: 'full' | 'part' | 'none'; recv?: string }
+interface SaleDraft { action: string; shop: ShopRow | null; lines: Line[]; mode: PayMode; cheque?: ChequeDraft; account: string; discount: string; pay?: 'full' | 'part' | 'none'; recv?: string }
 
 const useCounterCatalog = () => useQuery({
   queryKey: ['counter-catalog'],
@@ -120,7 +122,13 @@ export function CounterSaleForm({ bill, paidInto, onDone, planId: planProp, vehi
   const recvBad = pay === 'part' && (!(Number(recv) > 0) || received! >= total)
   const minDay = shiftDay(today, -366)
   const dayBad = !planId && (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day > today || day < minDay)
-  const problem = !shop ? t('sales.form.needShop') : dayBad ? t('sales.form.badDay') : !lines.length ? t('sales.form.needItem') : lines.some(lineBad) ? t('sales.form.badLine', { min: MIN_RATE }) : planId && lines.some((l) => l.qty > free(l.variant_id)) ? t('trip.form.overTruck') : discBad ? t('sales.form.badDiscount') : recvBad ? t('sales.form.badReceived') : null
+  // Cheque (owner, 14 Dec 2026): a NEW bill can be paid by cheque (full or part). An old cheque bill keeps its cheque; the
+  // cheque itself is changed on the Cheques page. Cheque details are checked before saving.
+  const cheque = draft.value.cheque ?? emptyCheque(today)
+  const setCheque = (c: ChequeDraft) => draft.set((p) => ({ ...p, cheque: c }))
+  const chequeNew = mode === 'cheque' && !bill && pay !== 'none'
+  const chequeBad = chequeNew ? chequeProblem(cheque, today) : null
+  const problem = !shop ? t('sales.form.needShop') : dayBad ? t('sales.form.badDay') : !lines.length ? t('sales.form.needItem') : lines.some(lineBad) ? t('sales.form.badLine', { min: MIN_RATE }) : planId && lines.some((l) => l.qty > free(l.variant_id)) ? t('trip.form.overTruck') : discBad ? t('sales.form.badDiscount') : recvBad ? t('sales.form.badReceived') : chequeBad ? t(chequeBad) : null
 
   const setLine = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)))
   const addItem = (c: CatalogRow) => { setLines((ls) => [...ls, { variant_id: c.variant_id, qty: 1, rate: String(c.trade_paise / 100) }]); setItemQ('') }
@@ -129,16 +137,23 @@ export function CounterSaleForm({ bill, paidInto, onDone, planId: planProp, vehi
     if (problem || !shop) return
     if (belowFloor.length && !(await confirm({ title: t('pricing.belowFloorTitle'), body: t('pricing.belowFloorBody', { n: belowFloor.length }), confirm: t('common.save'), danger: true }))) return
     setBusy(true); setMsg(null)
-    const { data, error } = await supabase.rpc('counter_sale_save_dated', {
-      p_id: bill?.id ?? null, p_action: action, p_shop: shop.id, p_mode: mode, p_account: account || null, p_discount: disc, p_plan: bill ? null : planId ?? null,
-      p_lines: lines.map((l) => ({ variant_id: l.variant_id, qty: l.qty, price_paise: paise(l.rate) })),
-      // null = keep the date as it is (a new bill for today keeps the current time; a truck bill keeps its trip's day)
-      p_day: planId || (!bill && day === today) ? null : day,
-      p_received: received,
-    })
+    const p_lines = lines.map((l) => ({ variant_id: l.variant_id, qty: l.qty, price_paise: paise(l.rate) }))
+    // null = keep the date as it is (a new bill for today keeps the current time; a truck bill keeps its trip's day)
+    const p_day = planId || (!bill && day === today) ? null : day
+    const { data, error } = chequeNew
+      ? await supabase.rpc('counter_sale_save_cheque', {
+        p_id: null, p_action: action, p_shop: shop.id, p_lines, p_discount: disc, p_plan: planId ?? null, p_day,
+        p_amount: received, p_cheque: { no: cheque.no.trim(), bank: cheque.bank.trim(), date: cheque.date, party: cheque.party.trim() || null },
+      })
+      : await supabase.rpc('counter_sale_save_dated', {
+        p_id: bill?.id ?? null, p_action: action, p_shop: shop.id, p_mode: mode, p_account: mode === 'cheque' ? null : account || null, p_discount: disc, p_plan: bill ? null : planId ?? null,
+        p_lines, p_day,
+        // a bill already paid by cheque: nothing came in cash, its cheque is on the khata
+        p_received: mode === 'cheque' ? 0 : received,
+      })
     setBusy(false)
     if (error) { setMsg({ kind: 'error', text: errorMessage(t, error) }); return }
-    for (const k of ['counter-sales', 'counter-catalog', 'stock', 'stock_move', 'month_stats', 'trip-detail', 'trip-board']) void qc.invalidateQueries({ queryKey: [k] })
+    for (const k of ['counter-sales', 'counter-catalog', 'stock', 'stock_move', 'month_stats', 'trip-detail', 'trip-board', ...CHEQUE_KEYS]) void qc.invalidateQueries({ queryKey: [k] })
     refreshMoney(qc)
     const saved = data as { number: string; day?: string }
     draft.clear()
@@ -167,7 +182,7 @@ export function CounterSaleForm({ bill, paidInto, onDone, planId: planProp, vehi
   if (catalog.isLoading || shops.isLoading || (planId && trip.isLoading)) return <Skeleton rows={4} />
   return (
     <div className="stack-lg">
-      <DraftNote show={draft.restored} onFresh={() => { draft.discard({ action: crypto.randomUUID(), shop: null, lines: [], mode: 'cash', account: paidInto ?? '', discount: '', pay: 'full', recv: '' }); setShopQ(''); setItemQ('') }} />
+      <DraftNote show={draft.restored} onFresh={() => { draft.discard({ action: crypto.randomUUID(), shop: null, lines: [], mode: 'cash', account: paidInto ?? '', discount: '', pay: 'full', recv: '', cheque: emptyCheque(today) }); setShopQ(''); setItemQ('') }} />
       {planId && <span className="badge badge-blue" style={{ alignSelf: 'flex-start', fontSize: '0.85rem' }} data-testid="truck-tag">🚚 {t('trip.form.from', { v: vehicle ?? '' })}</span>}
       {!bill && <VoiceSale onResult={applyVoice} />}
       {/* Bill date: today by default; pick an earlier day for an old parchi. Truck bills stay on their trip's day. */}
@@ -261,19 +276,26 @@ export function CounterSaleForm({ bill, paidInto, onDone, planId: planProp, vehi
       </div>
 
       {/* Payment */}
-      <fieldset className="days" data-testid="pay-state"><legend className="cell-title" style={{ marginBottom: 6 }}>{t('sales.form.paidQ')}</legend>
-        {(['full', 'part', 'none'] as const).map((p) => <label key={p} className="day-toggle"><input type="radio" name="cs-pay" checked={pay === p} onChange={() => setPay(p)} /><span>{t(`sales.form.pay_${p}`)}</span></label>)}
-      </fieldset>
-      {pay === 'part' && (
-        <label className="field" style={{ maxWidth: 260 }}><span>{t('sales.form.received')}</span>
-          <input type="number" inputMode="decimal" min={1} step="1" data-testid="received" value={recv} aria-invalid={recvBad} placeholder="0" onChange={(e) => setRecv(e.target.value)} /></label>)}
-      {pay !== 'full' && lines.length > 0 && !recvBad && (
-        <p className="badge badge-amber" style={{ alignSelf: 'flex-start' }} data-testid="due-note">{t('sales.form.dueNote', { amount: formatPaise(total - (received ?? 0)) })}</p>)}
-      {pay !== 'none' && <>
-        <fieldset className="days"><legend className="cell-sub" style={{ marginBottom: 6 }}>{t('sales.form.pay')}</legend>
-          {(['cash', 'upi'] as const).map((m) => <label key={m} className="day-toggle"><input type="radio" name="cs-mode" checked={mode === m} onChange={() => setMode(m)} /><span>{m === 'cash' ? t('driver.cash') : 'UPI'}</span></label>)}
+      {bill?.mode === 'cheque' ? (
+        <p className="badge badge-blue" style={{ alignSelf: 'flex-start', whiteSpace: 'normal' }} data-testid="cheque-bill-note">{t('cheque.billNote')}</p>
+      ) : <>
+        <fieldset className="days" data-testid="pay-state"><legend className="cell-title" style={{ marginBottom: 6 }}>{t('sales.form.paidQ')}</legend>
+          {(['full', 'part', 'none'] as const).map((p) => <label key={p} className="day-toggle"><input type="radio" name="cs-pay" checked={pay === p} onChange={() => setPay(p)} /><span>{t(`sales.form.pay_${p}`)}</span></label>)}
         </fieldset>
-        <PaidIntoSelect value={account} mode={mode} onChange={setAccount} id="cs-paid-into" /></>}
+        {pay === 'part' && (
+          <label className="field" style={{ maxWidth: 260 }}><span>{mode === 'cheque' ? t('cheque.amount') : t('sales.form.received')}</span>
+            <input type="number" inputMode="decimal" min={1} step="1" data-testid="received" value={recv} aria-invalid={recvBad} placeholder="0" onChange={(e) => setRecv(e.target.value)} /></label>)}
+        {pay !== 'full' && lines.length > 0 && !recvBad && (
+          <p className="badge badge-amber" style={{ alignSelf: 'flex-start' }} data-testid="due-note">{t('sales.form.dueNote', { amount: formatPaise(total - (received ?? 0)) })}</p>)}
+        {pay !== 'none' && <>
+          <fieldset className="days"><legend className="cell-sub" style={{ marginBottom: 6 }}>{t('sales.form.pay')}</legend>
+            {(bill ? (['cash', 'upi'] as const) : (['cash', 'upi', 'cheque'] as const)).map((m) => <label key={m} className="day-toggle"><input type="radio" name="cs-mode" checked={mode === m} onChange={() => setMode(m)} data-testid={`mode-${m}`} />
+              <span>{m === 'cash' ? t('driver.cash') : m === 'upi' ? 'UPI' : t('cheque.mode')}</span></label>)}
+          </fieldset>
+          {mode === 'cheque'
+            ? <ChequeFields value={cheque} onChange={setCheque} shopId={shop?.id} today={today} showErrors={lines.length > 0} />
+            : <PaidIntoSelect value={account} mode={mode} onChange={setAccount} id="cs-paid-into" />}</>}
+      </>}
 
       {lines.length > 0 && (
         <div className="stack" style={{ gap: 6 }}>

@@ -4,7 +4,7 @@ import { must } from './api/db'
 
 export interface LedgerEntry {
   id: string; shop_id: string; type: 'invoice' | 'payment' | 'adjustment' | 'reversal' | 'opening'
-  amount_paise: number; payment_mode: 'cash' | 'upi' | null; upi_ref: string | null; note: string | null
+  amount_paise: number; payment_mode: 'cash' | 'upi' | 'cheque' | null; upi_ref: string | null; note: string | null
   invoice_id: string | null; reverses_id: string | null; created_at: string
 }
 export interface CreditStatus { balance_paise: number; overdue_paise: number; credit_limit_paise: number; blocked: boolean; override_until: string | null }

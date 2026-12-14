@@ -41,7 +41,7 @@ export function LedgerList({ entries, loading, onVoid }: { entries?: LedgerEntry
           <li key={e.id} className={voided.has(e.id) ? 'dim' : ''}>
             <span className={`ledger-icon ${credit ? 'in' : 'out'}`} aria-hidden="true"><Icon size={16} /></span>
             <span className="grow">
-              <span className="cell-title">{t(`khata.type.${e.type}`)}{e.payment_mode ? ` · ${e.payment_mode === 'cash' ? t('driver.cash') : 'UPI'}` : ''}{voided.has(e.id) ? ` · ${t('khata.voided')}` : ''}</span>
+              <span className="cell-title">{t(`khata.type.${e.type}`)}{e.payment_mode ? ` · ${e.payment_mode === 'cash' ? t('driver.cash') : e.payment_mode === 'cheque' ? t('cheque.mode') : 'UPI'}` : ''}{voided.has(e.id) ? ` · ${t('khata.voided')}` : ''}</span>
               <span className="cell-sub">{new Date(e.created_at).toLocaleString(loc, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}{e.note ? ` · ${e.note}` : ''}{e.upi_ref ? ` · ${e.upi_ref}` : ''}</span>
             </span>
             <span className="ledger-amt">

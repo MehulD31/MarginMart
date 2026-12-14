@@ -11,12 +11,12 @@ export function dayText(d, title = `🌙 Aaj ka hisaab, ${hi(d.day)}`) {
   const c = d.counter, r = d.route
   const cases = n(c.cases) + n(r.cases)
   const L = [title, '']
-  if (!cases && !n(d.collected.cash_paise) && !n(d.collected.upi_paise)) L.push('Abhi tak koi bikri ya vasooli nahi.')
+  if (!cases && !n(d.collected.cash_paise) && !n(d.collected.upi_paise) && !n(d.collected.cheque_paise)) L.push('Abhi tak koi bikri ya vasooli nahi.')
   else L.push(
     `📦 Kul ${cases} peti · ${rs(n(c.total_paise) + n(r.total_paise))}`,
     `• Counter: ${c.bills} bill, ${c.cases} peti, ${rs(c.total_paise)} (cash ${rs(c.cash_paise)}, UPI ${rs(c.upi_paise)})`,
     `• Route: ${r.bills} bill, ${r.cases} peti, ${rs(r.total_paise)}`,
-    `• Vasooli: cash ${rs(d.collected.cash_paise)}, UPI ${rs(d.collected.upi_paise)}`,
+    `• Vasooli: cash ${rs(d.collected.cash_paise)}, UPI ${rs(d.collected.upi_paise)}${n(d.collected.cheque_paise) ? `, cheque ${rs(d.collected.cheque_paise)} (clear hona baaki)` : ''}`,
     `• Counter margin: ${rs(c.margin_paise)}`)
   if (n(c.below_cost_lines) > 0) L.push(`⚠️ ${c.below_cost_lines} line buy price se kam pe biki. Counter sales page me dekho.`)
   if (d.top_items?.length) L.push('', '🏆 Sabse zyada: ' + d.top_items.map((t) => `${item(t.item)} ${t.cases}`).join(', '))
@@ -64,6 +64,36 @@ export function weekText(w, sleeping = [], waLink = () => null) {
     }
   }
   return { text: L.join('\n'), cases }
+}
+
+/** Morning cheque block (owner, 14 Dec 2026), from the cheques_due() RPC. null when there is nothing to do. */
+export function chequeText(c) {
+  if (!c) return null
+  const line = (x) => `• ${x.shop}: ${rs(x.amount_paise)} · ${x.bank} ${x.cheque_no}`
+  const L = []
+  if (c.deposit?.length) {
+    L.push(`🏦 Aaj bank me jama karo (${c.deposit.length} cheque, ${rs(c.deposit.reduce((a, x) => a + n(x.amount_paise), 0))}):`)
+    for (const x of c.deposit) L.push(line(x) + (n(x.days) < 0 ? ` · date ${hi(x.cheque_date)} nikal gayi (${-n(x.days)} din)` : ''))
+  }
+  if (c.soon?.length) {
+    L.push('', '⏰ Cheque ki date paas hai, dukan se paisa confirm kar lo:')
+    for (const x of c.soon) L.push(`${line(x)} · ${hi(x.cheque_date)} (${n(x.days) === 1 ? 'kal' : `${n(x.days)} din`})`)
+  }
+  if (c.uncleared?.length) {
+    L.push('', '❓ Jama kiye 3+ din ho gaye, clear hua? Website → Cheques me Cleared / Bounced dabao:')
+    for (const x of c.uncleared) L.push(line(x))
+  }
+  if (c.expiring?.length) {
+    L.push('', '⚠️ 3 mahine me cheque bekaar ho jata hai, turant jama karo:')
+    for (const x of c.expiring) L.push(`${line(x)} · date ${hi(x.cheque_date)}`)
+  }
+  while (L[0] === '') L.shift()
+  return L.length ? ['', ...L].join('\n') : null
+}
+
+/** One Telegram alert for a bounced cheque (events job, once per cheque). */
+export function bounceText(x) {
+  return `🔴 Cheque bounce: ${x.shop} · ${rs(x.amount_paise)} · ${x.bank} ${x.cheque_no}${x.reason ? `\nKaaran: ${x.reason}` : ''}\n${rs(x.amount_paise)} wapas dukan ke khata me chadh gaya. Agla maal cash pe do.`
 }
 
 /** Stock value till now (weekly report), from the stock_value() RPC. At buying price; owner 9 Dec 2026. */

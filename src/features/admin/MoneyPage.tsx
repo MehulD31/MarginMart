@@ -116,7 +116,7 @@ export default function MoneyPage() {
                 <tbody>{pg.rows.map((p) => (
                   <tr key={`${p.kind}:${p.ref_id}`} data-testid="money-row">
                     <td className="lead"><div className="cell-title">{p.number} · {p.shop}</div>
-                      <div className="cell-sub">{p.kind === 'counter_sale' ? t('nav.sales') : t('nav.khata')} · {p.mode === 'upi' ? 'UPI' : t('driver.cash')}</div></td>
+                      <div className="cell-sub">{p.kind === 'counter_sale' ? t('nav.sales') : t('nav.khata')} · {p.mode === 'upi' ? 'UPI' : p.mode === 'cheque' ? t('cheque.mode') : t('driver.cash')}</div></td>
                     <td data-label={t('money.when')}>{when(p.at)}</td>
                     <td data-label={t('money.amountCol')} className="num"><strong>{formatPaise(p.amount_paise)}</strong></td>
                     <td data-label={t('money.paidInto')}>

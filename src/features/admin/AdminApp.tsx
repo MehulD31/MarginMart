@@ -2,7 +2,7 @@ import { useState, type ReactElement } from 'react'
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { BarChart3, Bot, BookOpen, Boxes, Building2, Calculator, Coins, FileText, Gift, PhoneCall, Radio, ShoppingCart, ClipboardCheck, ClipboardList, Ellipsis, History, Inbox, LayoutDashboard, Navigation, LogOut, Package, Receipt, Route as RouteIcon, Store, Tags, TrendingUp, Truck, Users, Wallet, type LucideIcon } from 'lucide-react'
+import { BarChart3, Bot, BookOpen, Landmark, Boxes, Building2, Calculator, Coins, FileText, Gift, PhoneCall, Radio, ShoppingCart, ClipboardCheck, ClipboardList, Ellipsis, History, Inbox, LayoutDashboard, Navigation, LogOut, Package, Receipt, Route as RouteIcon, Store, Tags, TrendingUp, Truck, Users, Wallet, type LucideIcon } from 'lucide-react'
 import { useAuth } from '../../shared/api/auth'
 import { useFitTables } from '../../shared/ui/useFitTables'
 import { useStockWatch } from '../../shared/api/db'
@@ -30,6 +30,8 @@ import SchemesPage from './SchemesPage'
 import LivePage from './LivePage'
 import CounterSalesPage from './CounterSalesPage'
 import MoneyPage from './MoneyPage'
+import ChequesPage from './ChequesPage'
+import { tabOf, useCheques } from './cheque'
 import KharchaPage from './KharchaPage'
 import ProductsPage from './ProductsPage'
 import PepsiPage from './PepsiPage'
@@ -64,6 +66,8 @@ export default function AdminApp() {
   const lowStock = (useStockWatch().data ?? []).filter((x) => x.low).length
   // Personal accounts holding company money for more than 7 days.
   const moneyLate = (useMoneyHoldings().data ?? []).filter((h) => h.kind === 'personal' && h.holding_paise > 0 && (h.oldest_days ?? 0) > 7).length
+  // cheques to bank today or already past their date (owner, 14 Dec 2026)
+  const chequesDue = (useCheques(true).data ?? []).filter((c) => tabOf(c) === 'due').length
   const ops: Item[] = [
     { to: 'dashboard', label: t('nav.dashboard'), icon: LayoutDashboard },
     ...(profile?.role === 'admin' || profile?.role === 'manager' ? [{ to: 'ask', label: t('nav.ask'), icon: Bot }] : []),
@@ -77,6 +81,7 @@ export default function AdminApp() {
     { to: 'live', label: t('nav.live'), icon: Radio },
     { to: 'sales', label: t('nav.sales'), icon: Receipt },
     { to: 'khata', label: t('nav.khata'), icon: BookOpen },
+    { to: 'cheques', label: t('nav.cheques'), icon: Landmark, badge: chequesDue },
     { to: 'buying', label: t('nav.buying'), icon: TrendingUp },
     ...(profile?.role === 'admin' || profile?.role === 'manager' ? [{ to: 'money', label: t('nav.money'), icon: Wallet, badge: moneyLate }] : []),
     ...(profile?.role === 'admin' ? [{ to: 'kharcha', label: t('nav.kharcha'), icon: Coins }] : []),
@@ -152,6 +157,7 @@ export default function AdminApp() {
           <Route path="live" element={<LivePage />} />
           <Route path="sales" element={<CounterSalesPage />} />
           <Route path="khata" element={<KhataPage />} />
+        <Route path="cheques" element={<ChequesPage />} />
       <Route path="buying" element={<BuyingPage />} />
           <Route path="money" element={<MoneyPage />} />
           <Route path="kharcha" element={adminOnly(<KharchaPage />)} />

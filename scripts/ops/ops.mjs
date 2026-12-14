@@ -12,7 +12,7 @@
 import { askJson, db, env, rs, say, tg, todayIST, addDays } from '../scheme-bot/lib.mjs'
 import { syncOms } from './oms-sync.mjs'
 import { idleLowText, item, monthRange, reorderCard, reorderText, remindText, toCsv, truckLoad, waLink } from './format.mjs'
-import { dayText, weekText, smartText, stockText } from './report.mjs'
+import { dayText, weekText, smartText, stockText, chequeText, bounceText } from './report.mjs'
 import { PHONE, RATE_PUBLIC, dmReply, needsAutoReply, rateDm, wantsRate, waShare } from './media.mjs'
 import { describe, esc, groupRows, split as splitLines, windowOf } from './activity.mjs'
 import * as ADS from './ads.mjs'
@@ -64,6 +64,8 @@ async function morning() {
   const live = plans.map((p) => ({ name: p.route?.name ?? '?', status: p.status, orders: (p.orders ?? []).filter((o) => o.status !== 'cancelled').length }))
   if (live.length) { L.push('', '🚚 Aaj ke truck:'); for (const p of live) L.push(`• ${p.name}: ${p.orders} order · ${p.status}`) }
   else L.push('', '🚚 Aaj koi route plan nahi.')
+  // cheques to bank today, dates coming up, deposited but not marked cleared, about to expire (owner, 14 Dec 2026)
+  try { const ct = chequeText(await rpc('cheques_due', {})); if (ct) L.push(ct) } catch (e) { console.log('cheques', e.message); L.push('', '⚠️ Cheque list load nahi hui, website → Cheques dekho.') }
   for (const s of schemes) {
     const tag = s.starts_today ? '🆕 Aaj se scheme' : s.days_left === 0 ? '⏰ Scheme aaj khatam' : '⏰ Scheme kal khatam'
     L.push(`${tag}: ${item(s.pack)} ${rs(n(s.amount_paise))}/peti`)
@@ -169,6 +171,16 @@ async function events() {
       await mark('order', o.id)
     }
   } catch (e) { console.log('orders skipped', e.message) }
+  // 2b. bounced cheques (owner, 14 Dec 2026): one alert per cheque
+  try {
+    const since = new Date(Date.now() - 3 * 86400e3).toISOString()
+    const bounced = await db(`cheque?status=eq.bounced&closed_at=gte.${encodeURIComponent(since)}&select=id,amount_paise,cheque_no,bank,reason,shop(name)&limit=20`)
+    for (const c of bounced) {
+      if (await done('cheque-bounce', c.id)) continue
+      await say(bounceText({ ...c, shop: c.shop?.name ?? '?' }))
+      await mark('cheque-bounce', c.id)
+    }
+  } catch (e) { console.log('cheque bounces skipped', e.message) }
   // 2a. what people did on the website (loading, bills, purchases, stock, deletes...) -> one Telegram update
   try { await activity() } catch (e) { console.log('activity skipped', e.message) }
   // 2c. new Messenger / Instagram DMs (ad chats): alert + one automatic first reply
