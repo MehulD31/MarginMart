@@ -16,6 +16,14 @@ describe('fleet day', () => {
     expect(p).toMatchObject({ kind: 'shop', name: 'Sharma Kirana', billed: true })
     expect(placeOf(21.30, 81.50, shops, godown).kind).toBe('other')
   })
+  it('a shop billed today wins over a nearer neighbour with no bill (11 Dec: Pratisha Bar vs Loknath Sweets)', () => {
+    const near = [{ id: 'a', name: 'Loknath Sweets', lat: 21.2306, lng: 81.4339 }, { id: 'b', name: 'Pratisha Bar', lat: 21.23065, lng: 81.43395 }]
+    expect(placeOf(21.2306, 81.4339, near, godown, new Set(['b']))).toMatchObject({ name: 'Pratisha Bar', billed: true })
+    expect(placeOf(21.2306, 81.4339, near, godown)).toMatchObject({ name: 'Loknath Sweets', billed: false })   // no bill: nearest as before
+    // a billed shop far away (60 m) does not steal the stop from the shop the truck stood at
+    const far = [{ id: 'a', name: 'Loknath Sweets', lat: 21.2306, lng: 81.4339 }, { id: 'c', name: 'Far Shop', lat: 21.23114, lng: 81.4339 }]
+    expect(placeOf(21.2306, 81.4339, far, godown, new Set(['c']))).toMatchObject({ name: 'Loknath Sweets' })
+  })
   it('finds a 5-minute stop inside a trip, not a moving stretch', () => {
     const w = [wp(0, 21.2200, 81.3800), wp(1, 21.2250, 81.3850), wp(2, 21.2306, 81.4339), wp(3, 21.23062, 81.43392), wp(5, 21.23061, 81.4339), wp(7, 21.2306, 81.43391), wp(8, 21.2400, 81.4500)]
     const s = stopsInTrip(w)

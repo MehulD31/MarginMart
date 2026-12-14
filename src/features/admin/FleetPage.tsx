@@ -176,7 +176,7 @@ export default function FleetPage() {
           <Kpi icon={<Gauge size={16} />} label={t('fleet.k.speed')} value={s.maxKmh ? `${Math.round(s.maxKmh)} km/h` : '—'} sub={s.overspeedMin ? t('fleet.k.overspeed', { n: s.overspeedMin }) : t('fleet.k.noOverspeed')} warn={s.overspeedMin > 0} />
         </div>
 
-        {sel.plan && <BusinessCard v={sel} s={s} />}
+        {sel.plan && <BusinessCard v={sel} s={s} events={events} />}
         {sel.plan?.route_ids?.length ? <RouteCover events={events} shops={shops.data ?? []} routeIds={sel.plan.route_ids} route={sel.plan.route} /> : null}
 
         <DayMap v={sel} events={events} godown={fleet.data?.godown ?? null} showNow={isToday} />
@@ -244,9 +244,11 @@ function VehicleNow({ v, now, isToday }: { v: FleetVehicle; now: number; isToday
     </div>)
 }
 
-function BusinessCard({ v, s }: { v: FleetVehicle; s: ReturnType<typeof summary> }) {
+function BusinessCard({ v, s, events }: { v: FleetVehicle; s: ReturnType<typeof summary>; events: Event[] }) {
   const { t } = useTranslation()
   const p = v.plan!
+  // which billed shops the GPS really saw a stop at (matched by name; bill_list has names only)
+  const seen = new Set(events.flatMap((e) => (e.kind === 'stop' && e.place.kind === 'shop' && e.place.billed && e.place.name ? [e.place.name] : [])))
   return (
     <div className="card stack" style={{ gap: 8 }} data-testid="fleet-business">
       <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}><b>{t('fleet.b.title', { r: p.route })}</b>{p.driver && <span className="cell-sub">{t('fleet.b.driver', { d: p.driver })}</span>}</div>
@@ -262,7 +264,7 @@ function BusinessCard({ v, s }: { v: FleetVehicle; s: ReturnType<typeof summary>
       {(v.plans ?? []).length > 1 && <div className="cell-sub" data-testid="fleet-plans">{t('fleet.b.many', { n: v.plans!.length })}: {v.plans!.map((x) => t('fleet.b.one', { at: time(x.at), c: casesNum(x.loaded), s: rupees(x.sales_paise) })).join(' · ')}</div>}
       {/* who the bills went to; a shop with no map location can't be matched to a stop, so say so */}
       {(p.bill_list ?? []).length > 0 && <ul className="plain-list stack" style={{ gap: 4 }} data-testid="fleet-bills">{p.bill_list!.map((b, i) => (
-        <li key={i} className="row-between" style={{ gap: 8 }}><span>{b.shop}{!b.located && <span className="cell-sub"> · {t('fleet.b.noPin')}</span>}</span><b className="num">{rupees(b.total_paise)}</b></li>))}</ul>}
+        <li key={i} className="row-between" style={{ gap: 8 }}><span>{b.shop}{!b.located ? <span className="cell-sub"> · {t('fleet.b.noPin')}</span> : seen.has(b.shop) ? <span className="cell-sub text-ok"> · {t('fleet.b.onMap')}</span> : <span className="cell-sub text-warn"> · {t('fleet.b.noStop')}</span>}</span><b className="num">{rupees(b.total_paise)}</b></li>))}</ul>}
     </div>)
 }
 

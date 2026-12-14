@@ -37,7 +37,7 @@ export type Event =
   | { kind: 'trip'; n: number; trip: Trip; min: number; moveMin: number; avgKmh: number | null; socUsed: number | null }
   | { kind: 'stop'; parked: boolean; from: string; to: string; min: number; lat: number; lng: number; place: Place; addr: string | null }
 
-export const STOP_RADIUS_M = 60, STOP_MIN_MIN = 3, PARK_MIN_MIN = 2, SHOP_MATCH_M = 80, GODOWN_MATCH_M = 150, MERGE_GAP_MIN = 10
+export const STOP_RADIUS_M = 60, STOP_MIN_MIN = 3, PARK_MIN_MIN = 2, SHOP_MATCH_M = 80, GODOWN_MATCH_M = 150, MERGE_GAP_MIN = 10, BILLED_PREFER_M = 40
 
 export function metres(aLat: number, aLng: number, bLat: number, bLng: number) {
   const R = 6371000, r = Math.PI / 180
@@ -50,8 +50,15 @@ const mins = (a: string, b: string) => Math.max(0, (Date.parse(b) - Date.parse(a
 /** Godown if within GODOWN_MATCH_M, else the nearest shop within SHOP_MATCH_M, else "other". */
 export function placeOf(lat: number, lng: number, shops: Shop[], godown: { lat: number | null; lng: number | null } | null, billed: Set<string> = new Set()): Place {
   if (godown?.lat != null && godown.lng != null && metres(lat, lng, godown.lat, godown.lng) <= GODOWN_MATCH_M) return { kind: 'godown', name: null }
-  let best: Shop | null = null, bestM = Infinity
-  for (const s of shops) { const m = metres(lat, lng, s.lat, s.lng); if (m < bestM) { bestM = m; best = s } }
+  let best: Shop | null = null, bestM = Infinity, bill: Shop | null = null, billM = Infinity
+  for (const s of shops) {
+    const m = metres(lat, lng, s.lat, s.lng)
+    if (m < bestM) { bestM = m; best = s }
+    if (billed.has(s.id) && m < billM) { billM = m; bill = s }
+  }
+  // Shops next to each other (5-20 m) share one GPS stop. A shop that got a bill from this truck today wins over a nearer one with no bill
+  // (owner, 14 Dec 2026: on 11 Dec 6 of 13 billed shops showed as "near <neighbour>, no bill").
+  if (bill && billM <= BILLED_PREFER_M) { best = bill; bestM = billM }
   return best && bestM <= SHOP_MATCH_M ? { kind: 'shop', name: best.name, shopId: best.id, billed: billed.has(best.id), metres: Math.round(bestM) } : { kind: 'other', name: null }
 }
 
