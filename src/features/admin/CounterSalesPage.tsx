@@ -14,6 +14,8 @@ import { casesNum } from '../../shared/cases'
 import { DeleteButton } from '../../shared/ui/DeleteButton'
 import { useMoneyPayments } from './money'
 import { PayBadge } from './PayBadge'
+import { GstBillButton } from './GstBillButton'
+import { useGstBills } from './gstBillData'
 import { Pager } from '../../shared/ui/Pager'
 import { usePaged } from '../../shared/ui/paging'
 
@@ -44,6 +46,9 @@ export default function CounterSalesPage() {
   })
   // Where each bill's money went (personal accounts get a badge; the form keeps a picked account on edit).
   const money = useMoneyPayments(from, to, valid)
+  // GST bills of these parchis (issued_on = the parchi's day, so the same range)
+  const gst = useGstBills(from, to, valid)
+  const gstBy = useMemo(() => new Map((gst.data ?? []).filter((g) => g.status === 'issued' && g.cash_sale_id).map((g) => [g.cash_sale_id!, g])), [gst.data])
   const paidBy = useMemo(() => new Map((money.data ?? []).filter((p) => p.kind === 'counter_sale').map((p) => [p.ref_id, p])), [money.data])
   const loc = i18n.language === 'hi' ? 'hi-IN' : 'en-IN'
   const pg = usePaged(sales.data ?? [])
@@ -144,6 +149,7 @@ export default function CounterSalesPage() {
                 {b.voided && <p className="cell-sub">{t('sales.voidReason', { reason: b.void_reason ?? '' })}</p>}
                 <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                   {!b.voided && <button type="button" className="btn-sm" onClick={() => { setMsg(null); setEditing(b) }}><Pencil size={16} aria-hidden="true" />{t('common.edit')}</button>}
+                  {!b.voided && <GstBillButton saleId={b.id} shopId={b.shop_id} bill={gstBy.get(b.id)} />}
                   {b.voided && isAdmin && <button type="button" className="btn-sm" data-testid="restore-bill" onClick={() => void restore(b)}><Undo2 size={16} aria-hidden="true" />{t('sales.restore')}</button>}
                   {!b.voided && isAdmin && <button type="button" className="btn-sm danger" onClick={() => { setVoiding(b); setReason(''); setError(null) }}>
                     <Ban size={16} aria-hidden="true" />{t('sales.void')}</button>}

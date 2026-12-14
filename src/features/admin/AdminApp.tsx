@@ -31,6 +31,7 @@ import LivePage from './LivePage'
 import CounterSalesPage from './CounterSalesPage'
 import MoneyPage from './MoneyPage'
 import ChequesPage from './ChequesPage'
+import GstBillsPage from './GstBillsPage'
 import { tabOf } from './cheque'
 import { useCheques } from './chequeData'
 import KharchaPage from './KharchaPage'
@@ -81,6 +82,7 @@ export default function AdminApp() {
     { to: 'fleet', label: t('nav.fleet'), icon: Navigation },
     { to: 'live', label: t('nav.live'), icon: Radio },
     { to: 'sales', label: t('nav.sales'), icon: Receipt },
+    { to: 'gst-bills', label: t('nav.gstBills'), icon: FileText },
     { to: 'khata', label: t('nav.khata'), icon: BookOpen },
     { to: 'cheques', label: t('nav.cheques'), icon: Landmark, badge: chequesDue },
     { to: 'buying', label: t('nav.buying'), icon: TrendingUp },
@@ -159,6 +161,7 @@ export default function AdminApp() {
           <Route path="sales" element={<CounterSalesPage />} />
           <Route path="khata" element={<KhataPage />} />
         <Route path="cheques" element={<ChequesPage />} />
+        <Route path="gst-bills" element={<GstBillsPage />} />
       <Route path="buying" element={<BuyingPage />} />
           <Route path="money" element={<MoneyPage />} />
           <Route path="kharcha" element={adminOnly(<KharchaPage />)} />

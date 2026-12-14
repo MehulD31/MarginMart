@@ -96,6 +96,14 @@ export function bounceText(x) {
   return `🔴 Cheque bounce: ${x.shop} · ${rs(x.amount_paise)} · ${x.bank} ${x.cheque_no}${x.reason ? `\nKaaran: ${x.reason}` : ''}\n${rs(x.amount_paise)} wapas dukan ke khata me chadh gaya. Agla maal cash pe do.`
 }
 
+/** Telegram note for a GST bill made by itself (shop has a GSTIN), or why it could not be made (owner, 14 Dec 2026). */
+export function gstAutoText(b) {
+  if (b.status === 'missing') {
+    return `⚠️ GST bill nahi bana: parchi ${b.parchi_no} me in items ka HSN / GST rate catalogue me nahi hai: ${(b.items ?? []).join(', ')}.\n→ Catalogue me bharo, phir Counter sales → GST bill.`
+  }
+  return `🧾 GST bill ${b.number} bana: ${b.buyer?.name ?? '?'} · ${rs(b.total_paise)} (parchi ${b.parchi_no})\nWebsite → GST bills se print / WhatsApp karo.`
+}
+
 /** Stock value till now (weekly report), from the stock_value() RPC. At buying price; owner 9 Dec 2026. */
 export function stockText(sv) {
   const x = sv?.totals

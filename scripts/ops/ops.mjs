@@ -12,7 +12,7 @@
 import { askJson, db, env, rs, say, tg, todayIST, addDays } from '../scheme-bot/lib.mjs'
 import { syncOms } from './oms-sync.mjs'
 import { idleLowText, item, monthRange, reorderCard, reorderText, remindText, toCsv, truckLoad, waLink } from './format.mjs'
-import { dayText, weekText, smartText, stockText, chequeText, bounceText } from './report.mjs'
+import { dayText, weekText, smartText, stockText, chequeText, bounceText, gstAutoText } from './report.mjs'
 import { PHONE, RATE_PUBLIC, dmReply, needsAutoReply, rateDm, wantsRate, waShare } from './media.mjs'
 import { describe, esc, groupRows, split as splitLines, windowOf } from './activity.mjs'
 import * as ADS from './ads.mjs'
@@ -181,6 +181,18 @@ async function events() {
       await mark('cheque-bounce', c.id)
     }
   } catch (e) { console.log('cheque bounces skipped', e.message) }
+  // 2c. GST bills by themselves for shops with a GSTIN (owner, 14 Dec 2026): one note per bill, one warning per parchi
+  try {
+    const g = await rpc('gst_invoice_auto', {})
+    for (const b of g?.made ?? []) {
+      if (await done('gst-auto', b.id)) continue
+      await say(gstAutoText(b)); await mark('gst-auto', b.id)
+    }
+    for (const b of g?.missing ?? []) {
+      if (await done('gst-missing', b.parchi_no)) continue
+      await say(gstAutoText(b)); await mark('gst-missing', b.parchi_no)
+    }
+  } catch (e) { console.log('gst auto skipped', e.message) }
   // 2a. what people did on the website (loading, bills, purchases, stock, deletes...) -> one Telegram update
   try { await activity() } catch (e) { console.log('activity skipped', e.message) }
   // 2c. new Messenger / Instagram DMs (ad chats): alert + one automatic first reply

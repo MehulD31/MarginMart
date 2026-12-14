@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bounceText, chequeText, dayText, rs, smartText, stockText, weekText } from './report.mjs'
+import { bounceText, chequeText, dayText, gstAutoText, rs, smartText, stockText, weekText } from './report.mjs'
 
 const empty = { day: '2026-11-08', counter: { bills: 0, cases: 0, total_paise: 0, cash_paise: 0, upi_paise: 0, margin_paise: 0, below_cost_lines: 0 },
   route: { bills: 0, cases: 0, total_paise: 0 }, collected: { cash_paise: 0, upi_paise: 0 }, top_items: [], trucks: [], open_orders_tomorrow: 0 }
@@ -83,6 +83,14 @@ describe('cheques (morning, events)', () => {
   it('bounce alert puts it back on the khata', () => {
     expect(bounceText(x({ reason: 'insufficient funds' }))).toContain('Cheque bounce: Sao Kirana · ₹6,000 · SBI 123456\nKaaran: insufficient funds')
   })
+})
+
+describe('GST bill made by itself', () => {
+  it('names the bill, shop, amount and parchi', () => {
+    expect(gstAutoText({ status: 'issued', number: 'KD/26-27/0001', buyer: { name: 'Gandhi Paan Masala' }, total_paise: 5445000, parchi_no: 'KD-00511' }))
+      .toContain('GST bill KD/26-27/0001 bana: Gandhi Paan Masala · ₹54,450 (parchi KD-00511)')
+  })
+  it('says which items need an HSN', () => { expect(gstAutoText({ status: 'missing', parchi_no: 'KD-00050', items: ['Ad Rush Can'] })).toContain('Ad Rush Can') })
 })
 
 describe('stock value (weekly)', () => {
