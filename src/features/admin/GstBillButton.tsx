@@ -49,7 +49,7 @@ function MakeForm({ saleId, shopId, onDone }: { saleId: string; shopId: string; 
     if (error) { setMsg({ kind: 'error', text: errorMessage(t, error) }); return }
     const r = data as (GstBill & { status: 'issued' }) | { status: 'missing'; items?: string[] }
     if (r.status === 'missing') { setMissing(r.items ?? []); return }
-    for (const k of [...GST_KEYS, 'shop-gst', 'shops']) void qc.invalidateQueries({ queryKey: [k] })
+    for (const k of [...GST_KEYS, 'shop-gst', 'shops', 'trip-bill-shops']) void qc.invalidateQueries({ queryKey: [k] })
     if (seller.data) printBill(r, seller.data)
     onDone()
   }

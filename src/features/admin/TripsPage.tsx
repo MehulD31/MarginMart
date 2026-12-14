@@ -19,6 +19,8 @@ import { addDays, todayIST, useDrivers, useLocaleDate } from './opsData'
 import { CounterSaleForm, type CounterBill } from './CounterSaleForm'
 import { PayBadge } from './PayBadge'
 import { DeleteButton } from '../../shared/ui/DeleteButton'
+import { GstBillButton } from './GstBillButton'
+import { useGstBills } from './gstBillData'
 import { refreshTrips, stageOf, useTripHistory, sumBy, useTripBoard, useTripDetail, type Stage, type TripCard, type TripDetail, type TripOrder } from './trips'
 
 type Step = 'load' | 'unload' | 'bills' | 'close'
@@ -624,6 +626,14 @@ function BillsStep({ d, onGoClose }: { d: TripDetail; onGoClose: () => void }) {
     queryFn: () => must<CounterBill[] | null>(supabase.rpc('counter_sales', { p_from: d.plan.date, p_to: lastDay })).then((r) => r ?? []),
     enabled: !!editing, staleTime: 0, refetchOnMount: 'always',
   })
+  // GST bill on truck bills too (owner, 14 Dec 2026): each bill's shop, and the GST bills already made for these days
+  const billShops = useQuery({
+    queryKey: ['trip-bill-shops', d.plan.id, d.bills.map((b) => b.id).join(',')],
+    enabled: d.bills.length > 0,
+    queryFn: async () => new Map((await must<{ id: string; shop_id: string }[]>(supabase.from('cash_sale').select('id,shop_id').in('id', d.bills.map((b) => b.id)))).map((r) => [r.id, r.shop_id])),
+  })
+  const gst = useGstBills(d.plan.date, lastDay)
+  const gstBy = new Map((gst.data ?? []).filter((g) => g.status === 'issued' && g.cash_sale_id).map((g) => [g.cash_sale_id!, g]))
   // never open the form on an old copy of the bill (a second edit must start from the saved numbers)
   const editBill = editing && !dayBills.isFetching ? dayBills.data?.find((b) => b.id === editing) : undefined
   const pending = d.orders.filter((o) => o.status === 'placed' || o.status === 'locked')
@@ -692,6 +702,7 @@ function BillsStep({ d, onGoClose }: { d: TripDetail; onGoClose: () => void }) {
                   <PayBadge total={b.total_paise} paid={b.paid_paise} mode={b.mode} /></div>
                 {!closed && <button type="button" className="btn-sm" data-testid="edit-trip-bill" onClick={() => { setEditing(b.id); void dayBills.refetch() }}>
                   <Pencil size={16} aria-hidden="true" />{t('common.edit')}</button>}
+                {billShops.data?.get(b.id) && <GstBillButton saleId={b.id} shopId={billShops.data.get(b.id)!} bill={gstBy.get(b.id)} />}
                 {/* owner 14 Dec 2026: delete a truck bill here too (admin only, asks first; not after the trip is closed and cash counted) */}
                 {!closed && <DeleteButton kind="counter_sale" id={b.id} name={b.number}
                   invalidate={['trip-detail', 'trip-board', 'counter-sales', 'counter-catalog', 'stock', 'stock_move', 'month_stats']}
