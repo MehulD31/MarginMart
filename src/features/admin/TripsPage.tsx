@@ -69,9 +69,9 @@ export default function TripsPage() {
         <button type="button" role="tab" className="btn-sm" aria-selected={history} data-testid="trip-history-tab" onClick={() => { setFlash(null); go({ view: 'history', date: null }) }}>
           <History size={16} aria-hidden="true" />{t('trip.history.tab')}</button>
         {/* any day in the last 30, e.g. a load that was forgotten and is entered later */}
-        <input type="date" className="btn-sm" aria-label={t('trip.day')} data-testid="trip-date" value={history ? '' : date}
+        {!history && <input type="date" className="btn-sm" aria-label={t('trip.day')} data-testid="trip-date" value={date}
           min={addDays(today, -30)} max={addDays(today, 14)}
-          onChange={(e) => { const v = e.target.value; if (v) { setFlash(null); go({ date: v === today ? null : v, view: null }) } }} />
+          onChange={(e) => { const v = e.target.value; if (v) { setFlash(null); go({ date: v === today ? null : v, view: null }) } }} />}
       </div>
       <Alert msg={flash} />
       {history ? <TripHistory onOpen={(id, d) => go({ trip: id, date: d, view: null, step: 'load' })} />
