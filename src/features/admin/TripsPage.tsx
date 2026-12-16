@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
+import { DayPicker } from './DayPicker'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Check, History, CheckCheck, ClipboardCheck, PackageCheck, PackageOpen, Pencil, Plus, Printer, Receipt, Truck, Undo2, X } from 'lucide-react'
@@ -68,11 +69,10 @@ export default function TripsPage() {
             {t(n < 0 ? 'trip.yesterday' : n > 0 ? 'trip.tomorrow' : 'trip.today')}</button>) })}
         <button type="button" role="tab" className="btn-sm" aria-selected={history} data-testid="trip-history-tab" onClick={() => { setFlash(null); go({ view: 'history', date: null }) }}>
           <History size={16} aria-hidden="true" />{t('trip.history.tab')}</button>
-        {/* any day in the last 30, e.g. a load that was forgotten and is entered later */}
-        {!history && <input type="date" className="btn-sm" aria-label={t('trip.day')} data-testid="trip-date" value={date}
-          min={addDays(today, -30)} max={addDays(today, 14)}
-          onChange={(e) => { const v = e.target.value; if (v) { setFlash(null); go({ date: v === today ? null : v, view: null }) } }} />}
       </div>
+      {/* any day in the last 30, e.g. a load that was forgotten and is entered later */}
+      {!history && <div><DayPicker value={date} min={addDays(today, -30)} max={addDays(today, 14)} today={today} label={t('trip.day')}
+        onPick={(v) => { setFlash(null); go({ date: v === today ? null : v, view: null }) }} /></div>}
       <Alert msg={flash} />
       {history ? <TripHistory onOpen={(id, d) => go({ trip: id, date: d, view: null, step: 'load' })} />
         : <Board date={date} onOpen={(id, step) => { setFlash(null); go({ trip: id, step }) }} />}
