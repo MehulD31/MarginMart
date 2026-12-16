@@ -92,6 +92,15 @@ const STATUS_META: Record<CallStatus, { label: string; bg: string; fg: string }>
 
 const cleanPhone = (p: string | null | undefined) => (p ?? '').replace(/\D/g, '').slice(-10)
 
+/** WhatsApp text for one shop on the call sheet: refill of the last buy when we know it, else the usual range (owner, 16 Dec 2026). */
+function waMessage(contact: string | null, when: string | undefined, items: string): string {
+  const hi = `Namaste ${contact?.trim() ? `${contact.trim()} ji` : 'Bhaiya'} 🙏`
+  const ask = items && when
+    ? `Aapne ${when === 'aaj' || when === 'kal' ? when : `${when} ko`} ${items} liya tha. Refill bhej dein?`
+    : 'Pepsi, 7UP, Mountain Dew, Sting, Slice, Aquafina aur Creambell, sab stock mein hai. Kya bhejna hai?'
+  return [hi, 'MarginMart (K.D. Foods, Bhilai) se.', ask, 'Order yahin reply kar dijiye, gaadi se bhej denge.'].join('\n')
+}
+
 function isoDow(isoDate: string): number {
   const d = new Date(`${isoDate}T00:00:00Z`).getUTCDay()
   return d === 0 ? 7 : d
@@ -709,7 +718,9 @@ export default function CallSheetPage() {
                                     <Phone size={13} aria-hidden="true" /> {phone10}
                                   </a>
                                   <a
-                                    href={`https://wa.me/91${phone10}`}
+                                    href={`https://wa.me/91${phone10}?text=${encodeURIComponent(waMessage(s.contact_name,
+                                      purAgo ? (purAgo.label === 'Today' || purAgo.label === 'Yesterday' ? (purAgo.label === 'Today' ? 'aaj' : 'kal') : purAgo.dateStr) : undefined, pitchItems))}`}
+                                    data-testid="callsheet-whatsapp"
                                     target="_blank"
                                     rel="noreferrer"
                                     className="btn-sm"
