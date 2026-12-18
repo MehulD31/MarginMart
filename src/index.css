@@ -946,6 +946,9 @@ h1 { letter-spacing: -0.03em; }
 button, .button { border-color: var(--line); background: #fff; box-shadow: 0 1px 1px rgb(15 23 42 / 0.04); transition: background .15s, border-color .15s, color .15s, transform .08s, box-shadow .15s; }
 button:hover, .button:hover { background: #f4f7fa; border-color: #cfd8e3; }
 button:focus-visible, .button:focus-visible, a:focus-visible { outline: 3px solid rgb(34 197 94 / 0.35); outline-offset: 2px; }
+/* the reset above sets every .button white; WhatsApp links (a.button.whatsapp) have white text and went blank (owner, 18 Dec 2026) */
+.button.whatsapp, button.whatsapp { background: #128c4b; border-color: #128c4b; color: #fff; }
+.button.whatsapp:hover, button.whatsapp:hover { background: #0f7a41; border-color: #0f7a41; }
 .primary { background: var(--grad-brand); border-color: var(--brand-700); box-shadow: 0 1px 2px rgb(21 128 61 / 0.35), 0 6px 14px -6px rgb(21 128 61 / 0.55); }
 .primary:hover { background: linear-gradient(135deg, #15a34a 0%, #166534 100%); border-color: var(--brand-800); box-shadow: 0 2px 4px rgb(21 128 61 / 0.35), 0 10px 20px -8px rgb(21 128 61 / 0.6); }
 .primary:disabled { box-shadow: none; }

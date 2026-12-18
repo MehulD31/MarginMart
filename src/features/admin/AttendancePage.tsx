@@ -66,6 +66,7 @@ export default function AttendancePage() {
   const qc = useQueryClient()
   const { profile } = useAuth()
   const isAdmin = profile?.role === 'admin'
+  const canSeeAdv = isAdmin || profile?.role === 'manager' // the manager sees advances, only the admin records or deletes them
   const today = todayIST()
   const [tab, setTab] = useState<Tab>('daily')
   const [attDate, setAttDate] = useState(today)
@@ -106,7 +107,7 @@ export default function AttendancePage() {
 
   const monthAdvQ = useQuery({
     queryKey: ['staff_advance', 'month', month],
-    enabled: isAdmin,
+    enabled: canSeeAdv,
     queryFn: () => must<StaffAdvance[]>(
       supabase.from('staff_advance').select('*').gte('given_on', mStart).lte('given_on', mEnd).order('given_on', { ascending: false })
     ),
@@ -402,7 +403,7 @@ export default function AttendancePage() {
           <button type="button" role="tab" className="btn-sm" aria-selected={tab === 'monthly'} onClick={() => setTab('monthly')}>
             <Calendar size={14} aria-hidden="true" /> {isAdmin ? 'Monthly & Salary' : 'Monthly Register'}
           </button>
-          {isAdmin && (
+          {canSeeAdv && (
             <button type="button" role="tab" className="btn-sm" aria-selected={tab === 'advances'} onClick={() => setTab('advances')}>
               <Wallet size={14} aria-hidden="true" /> Advances ({monthAdvQ.data?.length ?? 0})
             </button>
@@ -661,13 +662,13 @@ export default function AttendancePage() {
         </div>
       )}
 
-      {isAdmin && !staffQ.isLoading && tab === 'advances' && (
+      {canSeeAdv && !staffQ.isLoading && tab === 'advances' && (
         <div className="card stack" style={{ gap: 8 }}>
           <div className="row-between">
             <h2 style={{ margin: 0, fontSize: 17 }}>Advances · {month}</h2>
-            <button type="button" className="btn-sm" onClick={() => { setAdvForm({ staff_id: staff[0]?.id ?? '', given_on: today, amount: '', note: '' }); setAdvOpen(true) }}>
+            {isAdmin && <button type="button" className="btn-sm" onClick={() => { setAdvForm({ staff_id: staff[0]?.id ?? '', given_on: today, amount: '', note: '' }); setAdvOpen(true) }}>
               <Plus size={14} aria-hidden="true" /> Record advance
-            </button>
+            </button>}
           </div>
           {!(monthAdvQ.data ?? []).length ? (
             <Empty icon={<Wallet size={24} />} title="No advances recorded this month" />
@@ -691,9 +692,9 @@ export default function AttendancePage() {
                       <td className="num" data-label="Amount"><b>{formatPaise(a.amount_paise)}</b></td>
                       <td data-label="Note">{a.note || '—'}</td>
                       <td className="actions">
-                        <button type="button" className="icon-btn" title="Delete advance" onClick={() => delAdvance.mutate(a.id)}>
+                        {isAdmin && <button type="button" className="icon-btn" title="Delete advance" onClick={() => delAdvance.mutate(a.id)}>
                           <Trash2 size={15} aria-hidden="true" />
-                        </button>
+                        </button>}
                       </td>
                     </tr>
                   ))}
