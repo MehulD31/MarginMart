@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chequeNoOf, linesFromRows, looksLikeCheque, parseAmount, parseCsv, parseDate, suggestShop } from './bankStatement'
+import { chequeNoOf, clgParts, linesFromRows, looksLikeCheque, parseAmount, parseCsv, parseDate, suggestShop } from './bankStatement'
 
 describe('dates and amounts', () => {
   it('reads the usual statement dates', () => {
@@ -90,5 +90,29 @@ describe('matching a credit to a shop', () => {
   })
   it('refuses to choose between look-alikes', () => {
     expect(suggestShop('CHQ RAMESH', 1, shops, due)).toMatchObject({ confident: false })
+  })
+})
+
+describe('ICICI clearing lines and returned cheques', () => {
+  it('reads who wrote the cheque, its number and bank', () => {
+    expect(clgParts('CLG/MIRAL SUPER BAZAR/079327/CAB/30.11.2026')).toEqual({ party: 'MIRAL SUPER BAZAR', chequeNo: '079327', bank: 'CAB' })
+    expect(chequeNoOf('CLG/PREM SHANKAR MISHRA/000259/UCO/10.12.2026', '')).toBe('000259')
+    expect(clgParts('UPI/123/Sent using Payt')).toBeNull()
+    expect(clgParts('CLG/MIRAL SUPER BAZAR/079 327/CAB/30. 11.2026')?.chequeNo).toBe('079327')
+  })
+  it('leaves out a cheque that came back (REJECT) and says so', () => {
+    const rows = [['Date', 'Description', 'Withdrawal', 'Deposit', 'Balance'],
+      ['18-Dec-2026', 'CLG/PRAKASH KUMAR GUPTA/000408/AUS/18.12.2026', '', '9935.00', '61395.00'],
+      ['18-Dec-2026', 'REJECT:408: FUNDS INSUFFICIENT', '9935.00', '', '51460.00'],
+      ['18-Dec-2026', 'CLG/KALPANA ICE CREAM PARLO/002916/UCO/18.12.2026', '', '3162.00', '54622.00']]
+    const r = linesFromRows(rows)
+    expect(r.lines.map((l) => l.creditPaise)).toEqual([316200])
+    expect(r.bounced.map((l) => [l.creditPaise, l.chequeNo])).toEqual([[993500, '000408']])
+  })
+  it('matches on the name on the cheque (spelling and spaces may differ), not the bank code', () => {
+    const shops = [{ id: 'k', name: 'Kalpna Icecream', owner_name: 'Sonal' }, { id: 'u', name: 'UCO Traders', owner_name: null }]
+    expect(suggestShop('CLG/KALPANA ICE CREAM PARLO/002916/UCO/18.12.2026', 316200, shops, new Map([['k', 316200]]))).toMatchObject({ shopId: 'k', confident: true })
+    expect(suggestShop('CLG/KALPNAICECREAMPARLO/002916/UCO/18.12.2026', 316200, shops, new Map())).toMatchObject({ shopId: 'k', confident: true })
+    expect(suggestShop('CLG/KALPNA ICECREAM/002916/UCO/18.12.2026', 316200, shops, new Map([['k', 316200]]))).toMatchObject({ shopId: 'k', confident: true })
   })
 })

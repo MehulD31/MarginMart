@@ -7,7 +7,7 @@ export const ACCOUNTS: { id: BankAccount; label: string; hint: string }[] = [
   { id: 'kdfoods', label: 'KD Foods account', hint: 'current account' },
 ]
 
-export interface StatementLine { date: string; narration: string; ref: string; chequeNo: string | null; creditPaise: number; key: string }
+export interface StatementLine { date: string; narration: string; ref: string; chequeNo: string | null; creditPaise: number; key: string; bounced?: boolean }
 
 /** CSV text to rows. Handles quoted cells with commas and quotes; tab-separated files too. */
 export function parseCsv(text: string): string[][] {
@@ -58,7 +58,7 @@ export function parseAmount(v: unknown): number {
 
 const norm = (v: unknown) => String(v ?? '').toLowerCase().replace(/[^a-z0-9/ ]+/g, ' ').replace(/\s+/g, ' ').trim()
 
-interface Cols { head: number; date: number; narr: number; ref: number; credit: number; amount: number; flag: number; balance: number }
+interface Cols { head: number; date: number; narr: number; ref: number; credit: number; debit: number; amount: number; flag: number; balance: number }
 
 /** Find the header row and which column is which. Works with a separate Credit/Deposit column, or with Amount + Dr/Cr. */
 export function findColumns(rows: unknown[][]): Cols | null {
@@ -74,7 +74,8 @@ export function findColumns(rows: unknown[][]): Cols | null {
     const narr = find(/narration|description|particular|remark|details/)
     const ref = find(/chq|cheque|ref|instrument/, /^date/)
     const balance = find(/balance/)
-    return { head: r, date, narr: narr === ref ? -1 : narr, ref, credit, amount, flag, balance }
+    const debit = find(/withdraw|debit/, /credit|dr\/cr|cr\/dr/)
+    return { head: r, date, narr: narr === ref ? -1 : narr, ref, credit, debit, amount, flag, balance }
   }
   return null
 }
@@ -82,9 +83,19 @@ export function findColumns(rows: unknown[][]): Cols | null {
 /** Words that say "this credit is a cheque". */
 export const looksLikeCheque = (narration: string, ref = '') => /\b(chq|cheque|chk|clg|clearing|cts)\b/i.test(`${narration} ${ref}`)
 
+/** "CLG/MIRAL SUPER BAZAR/079327/CAB/30.11.2026" (ICICI clearing credit): who wrote the cheque, its number, the bank it was drawn on. */
+export function clgParts(narration: string): { party: string; chequeNo: string; bank: string } | null {
+  // a PDF may have put a space inside the number or the date when its cell wrapped ("079 327"): numbers and dates never have spaces
+  const flat = narration.replace(/\s+/g, ' ').replace(/(?<=[\d/.])\s+(?=[\d/.])/g, '')
+  const m = flat.match(/\bCLG\s*\/\s*(.+?)\s*\/\s*(\d{6})\s*\/\s*([A-Z0-9 ]{2,12}?)\s*\/\s*\d{2}\.\d{2}\.\d{4}/i)
+  return m && /[1-9]/.test(m[2]) ? { party: m[1].trim(), chequeNo: m[2], bank: m[3].trim() } : null
+}
+
 /** The 6-digit cheque number from the narration ("CHQ DEP 123456") or the reference column, else null. */
 export function chequeNoOf(narration: string, ref: string): string | null {
   const six = (s: string) => { const d = s.replace(/\D/g, ''); const n = d.slice(-6); return d.length >= 6 && /[1-9]/.test(n) ? n : null }
+  const clg = clgParts(narration)
+  if (clg) return clg.chequeNo
   const m = narration.match(/\b(?:chq|cheque|chk)\b[^0-9]{0,20}?(\d{6,})/i)
   if (m) return six(m[1])
   if (/^\d{6,}$/.test(ref.trim()) && looksLikeCheque(narration, ref)) return six(ref)
@@ -92,14 +103,22 @@ export function chequeNoOf(narration: string, ref: string): string | null {
 }
 
 /** Credit lines of a statement from its rows (header row found by itself). Debits are dropped. */
-export function linesFromRows(rows: unknown[][]): { lines: StatementLine[]; found: boolean } {
+export function linesFromRows(rows: unknown[][]): { lines: StatementLine[]; found: boolean; bounced: StatementLine[] } {
   const c = findColumns(rows)
-  if (!c) return { lines: [], found: false }
+  if (!c) return { lines: [], found: false, bounced: [] }
   const out: StatementLine[] = []
+  const rejects: { amount: number; no: number }[] = []
   const seen = new Map<string, number>()
   for (const r of rows.slice(c.head + 1)) {
     const date = parseDate(r[c.date])
     if (!date) continue
+    // a returned cheque: "REJECT:408:FUNDS INSUFFICIENT" takes the same amount back out; the number is the cheque's last digits
+    const debit = c.debit >= 0 ? parseAmount(r[c.debit]) : 0
+    const text = String(r[c.narr] ?? '')
+    if (debit > 0 && /reject|return|bounce|unpaid|dishon/i.test(text)) {
+      const no = text.match(/(\d{3,6})/)
+      if (no) rejects.push({ amount: debit, no: Number(no[1]) })
+    }
     let credit = 0
     if (c.credit >= 0) credit = parseAmount(r[c.credit])
     else if (/^cr/.test(norm(r[c.flag]))) credit = parseAmount(r[c.amount])
@@ -110,7 +129,12 @@ export function linesFromRows(rows: unknown[][]): { lines: StatementLine[]; foun
     const n = (seen.get(base) ?? 0) + 1; seen.set(base, n)
     out.push({ date, narration, ref, chequeNo: chequeNoOf(narration, ref), creditPaise: credit, key: n > 1 ? `${base}|${n}` : base })
   }
-  return { lines: out, found: true }
+  const bounced: StatementLine[] = []
+  for (const x of rejects) {
+    const i = out.findIndex((l) => l.chequeNo !== null && Number(l.chequeNo) === x.no && l.creditPaise === x.amount)
+    if (i >= 0) bounced.push(...out.splice(i, 1).map((l) => ({ ...l, bounced: true })))
+  }
+  return { lines: out, found: true, bounced }
 }
 
 // ---------------------------------------------------------------- matching a credit to a shop
@@ -127,12 +151,14 @@ export interface Suggestion { shopId: string; nameHits: number; dueMatch: boolea
 /** Best shop for a credit: words shared with the shop's name or owner, and whether the shop's due is exactly this amount.
  *  `confident` = safe to pre-select (two shared words, or one word and the same due). Everything else is only a hint; the owner confirms every line. */
 export function suggestShop(narration: string, amountPaise: number, shops: ShopLite[], dueByShop: Map<string, number>): Suggestion | null {
-  const nt = tokens(narration)
+  const who = clgParts(narration)?.party ?? narration   // for a clearing credit only the name on the cheque counts, not the bank code
+  const nt = tokens(who)
+  const squashed = who.toUpperCase().replace(/[^A-Z0-9]/g, '')   // a PDF can lose the spaces in a wrapped name: "MIRALSUPERBAZAR"
   let best: Suggestion | null = null, tie = false
   const dueOnly: string[] = []
   for (const s of shops) {
     const st = new Set([...tokens(s.name), ...tokens(s.owner_name ?? '')])
-    let hits = 0; for (const w of nt) if (st.has(w)) hits++
+    let hits = 0; for (const w of st) if (nt.has(w) || (w.length >= 4 && squashed.includes(w))) hits++
     const dueMatch = dueByShop.get(s.id) === amountPaise
     if (!hits) { if (dueMatch) dueOnly.push(s.id); continue }
     const cand: Suggestion = { shopId: s.id, nameHits: hits, dueMatch, confident: hits >= 2 || dueMatch,

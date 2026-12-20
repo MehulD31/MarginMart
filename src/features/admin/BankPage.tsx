@@ -13,6 +13,7 @@ import { Alert, Empty, PageHeader, Skeleton, type Msg } from '../../shared/ui/ki
 import { MONEY_KEYS } from './money'
 import { CHEQUE_KEYS } from './cheque'
 import { ACCOUNTS, linesFromRows, looksLikeCheque, parseCsv, suggestShop, type BankAccount } from './bankStatement'
+import { pdfToRows } from './pdfStatement'
 import { todayIST } from './opsData'
 
 // Bank statement (owner, 19 Dec 2026): upload each bank account's statement every ~5 days. Credits that look like cheques are matched to
@@ -32,10 +33,9 @@ async function sha256(buf: ArrayBuffer) {
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-/** One file to credit lines. CSV and Excel (.xlsx) are read; anything else says what to do. */
+/** One file to credit lines. PDF (bank statement), Excel (.xlsx) and CSV are read; anything else says what to do. */
 async function readStatement(file: File) {
   const name = file.name.toLowerCase()
-  if (name.endsWith('.pdf')) throw new Error('PDF statements are not read yet. In net banking choose Excel or CSV when you download the statement, or send one PDF to be added.')
   if (name.endsWith('.xls')) throw new Error('Old .xls files are not read. Open it in Excel and Save As .xlsx (or CSV), then upload again.')
   const buf = await file.arrayBuffer()
   let sheets: unknown[][][]
@@ -56,6 +56,10 @@ async function readStatement(file: File) {
       })
       return rows
     })
+  } else if (name.endsWith('.pdf')) {
+    const pdfjs = await import('pdfjs-dist')
+    pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default
+    sheets = [await pdfToRows(buf, pdfjs)]
   } else sheets = [parseCsv(new TextDecoder('utf-8').decode(buf))]
   for (const rows of sheets) { const r = linesFromRows(rows); if (r.found) return { ...r, hash: await sha256(buf) } }
   throw new Error('Could not find the columns. The file needs a Date column and a Deposit / Credit column (or Amount with Dr/Cr).')
@@ -109,11 +113,13 @@ export default function BankPage() {
     try {
       const r = await readStatement(file)
       if (!r.lines.length) { setMsg({ kind: 'warn', text: 'No credit lines found in this file.' }); return }
+      const n = r.bounced.length
+      const back = n ? ` ${n} cheque${n > 1 ? 's' : ''} came back (rejected) and ${n > 1 ? 'were' : 'was'} left out: ${r.bounced.map((b) => `${formatPaise(b.creditPaise)} ${b.narration.split('/')[1] ?? ''}`).join(', ')}. Take that cheque again from the shop.` : ''
       const res = await must<{ repeat: boolean; lines: number; new_lines: number }>(supabase.rpc('bank_import', {
         p_account: account, p_file_name: file.name, p_file_hash: r.hash,
         p_lines: r.lines.map((l) => ({ date: l.date, narration: l.narration, ref: l.ref, cheque_no: l.chequeNo, credit_paise: l.creditPaise, key: l.key })) }))
       setMsg(res.repeat ? { kind: 'warn', text: 'This exact file was uploaded before. Nothing changed.' }
-        : { kind: 'success', text: `${res.lines} credit lines read, ${res.new_lines} new${res.lines > res.new_lines ? ` (${res.lines - res.new_lines} were already there from an earlier upload)` : ''}. Check the matches below, then Strike off.` })
+        : { kind: 'success', text: `${res.lines} credit lines read, ${res.new_lines} new${res.lines > res.new_lines ? ` (${res.lines - res.new_lines} were already there from an earlier upload)` : ''}. Check the matches below, then Strike off.${back}` })
       setView('match'); refresh()
     } catch (e) { setMsg({ kind: 'error', text: e instanceof Error && !/^[A-Z_]+$/.test(e.message) ? e.message : errorMessage(t, e) }) }
     finally { setBusy(null); const el = files.current[account]; if (el) el.value = '' }
