@@ -146,28 +146,46 @@ const STOP = new Set(['CHQ', 'CHEQUE', 'CHK', 'DEP', 'DEPOSIT', 'CLG', 'CLEARING
 const tokens = (s: string) => new Set(s.toUpperCase().split(/[^A-Z0-9]+/).filter((w) => w.length >= 3 && !/^\d+$/.test(w) && !STOP.has(w)))
 
 export interface ShopLite { id: string; name: string; owner_name?: string | null }
-export interface Suggestion { shopId: string; nameHits: number; dueMatch: boolean; confident: boolean; why: string }
+/** A saved bill (counter sale or truck parchi) as far as matching needs it. */
+export interface BillLite { id: string; number: string; shop_id: string; total_paise: number; cash_in_paise: number; payment_mode: string; created_at: string }
+/** `open`: a bill of exactly this amount is still unpaid, so this cheque pays it. `paid`: a bill of exactly this amount was already saved
+ *  as paid (cash or UPI, 18 Dec: the cheque was entered as cash on the bill), so striking the khata off would pay it twice. */
+export interface BillHint { kind: 'open' | 'paid'; bill: BillLite }
+export interface Suggestion { shopId: string; nameHits: number; dueMatch: boolean; confident: boolean; why: string; hint: BillHint | null }
 
-/** Best shop for a credit: words shared with the shop's name or owner, and whether the shop's due is exactly this amount.
- *  `confident` = safe to pre-select (two shared words, or one word and the same due). Everything else is only a hint; the owner confirms every line. */
-export function suggestShop(narration: string, amountPaise: number, shops: ShopLite[], dueByShop: Map<string, number>): Suggestion | null {
+/** The bill a cheque of `amountPaise` credited on `date` most likely belongs to, among one shop's bills (the cheque is never older than its bill). */
+export function billHint(bills: BillLite[] | undefined, amountPaise: number, date: string, due: number): BillHint | null {
+  const same = (bills ?? []).filter((b) => b.total_paise === amountPaise && b.created_at.slice(0, 10) <= date).sort((a, b) => b.created_at.localeCompare(a.created_at))
+  const open = same.find((b) => b.total_paise - b.cash_in_paise === amountPaise)
+  if (open && due >= amountPaise) return { kind: 'open', bill: open }
+  const paid = same.find((b) => b.cash_in_paise >= b.total_paise)
+  return paid ? { kind: 'paid', bill: paid } : null
+}
+
+/** Best shop for a credit: words shared with the shop's name or owner, whether the shop's due is exactly this amount, and whether the shop has a
+ *  bill of exactly this amount. `confident` = safe to pre-select: two shared words, or one word plus the same due or a same-amount unpaid bill,
+ *  and never when that bill was already saved as paid. Everything else is a hint; the owner confirms every line. */
+export function suggestShop(narration: string, amountPaise: number, shops: ShopLite[], dueByShop: Map<string, number>,
+  billsByShop?: Map<string, BillLite[]>, date = '9999-12-31'): Suggestion | null {
   const who = clgParts(narration)?.party ?? narration   // for a clearing credit only the name on the cheque counts, not the bank code
   const nt = tokens(who)
   const squashed = who.toUpperCase().replace(/[^A-Z0-9]/g, '')   // a PDF can lose the spaces in a wrapped name: "MIRALSUPERBAZAR"
   let best: Suggestion | null = null, tie = false
   const dueOnly: string[] = []
+  const score = (x: Suggestion) => x.nameHits * 2 + (x.dueMatch ? 1 : 0) + (x.hint?.kind === 'open' ? 4 : x.hint ? 3 : 0)
   for (const s of shops) {
     const st = new Set([...tokens(s.name), ...tokens(s.owner_name ?? '')])
     let hits = 0; for (const w of st) if (nt.has(w) || (w.length >= 4 && squashed.includes(w))) hits++
     const dueMatch = dueByShop.get(s.id) === amountPaise
+    const hint = billHint(billsByShop?.get(s.id), amountPaise, date, dueByShop.get(s.id) ?? 0)
     if (!hits) { if (dueMatch) dueOnly.push(s.id); continue }
-    const cand: Suggestion = { shopId: s.id, nameHits: hits, dueMatch, confident: hits >= 2 || dueMatch,
-      why: hits >= 2 ? 'name matches' : dueMatch ? 'name + due match' : 'name matches in part' }
-    const score = (x: Suggestion) => x.nameHits * 2 + (x.dueMatch ? 1 : 0)
+    const sure = hits >= 2 || dueMatch || hint?.kind === 'open'
+    const cand: Suggestion = { shopId: s.id, nameHits: hits, dueMatch, hint, confident: sure && hint?.kind !== 'paid',
+      why: hint?.kind === 'paid' ? `bill ${hint.bill.number} of this amount was saved as paid` : hint ? `name + unpaid bill ${hint.bill.number}` : hits >= 2 ? 'name matches' : dueMatch ? 'name + due match' : 'name matches in part' }
     if (!best || score(cand) > score(best)) { best = cand; tie = false } else if (score(cand) === score(best)) tie = true
   }
   if (best && tie) return { ...best, confident: false, why: 'several shops look alike' }
   if (best) return best
-  if (dueOnly.length === 1) return { shopId: dueOnly[0], nameHits: 0, dueMatch: true, confident: false, why: 'due is exactly this amount' }
+  if (dueOnly.length === 1) return { shopId: dueOnly[0], nameHits: 0, dueMatch: true, confident: false, why: 'due is exactly this amount', hint: null }
   return null
 }

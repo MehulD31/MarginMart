@@ -12,7 +12,7 @@ import { Pager } from '../../shared/ui/Pager'
 import { Alert, Empty, PageHeader, Skeleton, type Msg } from '../../shared/ui/kit'
 import { MONEY_KEYS } from './money'
 import { CHEQUE_KEYS } from './cheque'
-import { ACCOUNTS, linesFromRows, looksLikeCheque, parseCsv, suggestShop, type BankAccount } from './bankStatement'
+import { ACCOUNTS, linesFromRows, looksLikeCheque, parseCsv, suggestShop, billHint, type BankAccount, type BillLite } from './bankStatement'
 import { pdfToRows } from './pdfStatement'
 import { todayIST } from './opsData'
 
@@ -82,6 +82,8 @@ export default function BankPage() {
     shops: await must<ShopRow[]>(supabase.from('shop').select('id, name, owner_name, locality, code').order('name')),
     due: await must<{ shop_id: string; balance_paise: number }[]>(supabase.from('v_shop_balance').select('shop_id, balance_paise')) }) })
 
+  const bills = useQuery({ queryKey: ['bank-bills'], queryFn: () => must<BillLite[]>(supabase.from('cash_sale').select('id, number, shop_id, total_paise, cash_in_paise, payment_mode, created_at')
+    .is('voided_at', null).gte('created_at', new Date(Date.now() - 150 * 864e5).toISOString()).range(0, 4999)) })
   const shopList = useMemo(() => shops.data?.shops ?? [], [shops.data])
   const dueBy = useMemo(() => new Map((shops.data?.due ?? []).map((d) => [d.shop_id, Number(d.balance_paise)])), [shops.data])
   const label = useMemo(() => {
@@ -98,7 +100,10 @@ export default function BankPage() {
   const list = view === 'match' ? shown : all.filter((l) => l.status === (view === 'done' ? 'applied' : 'ignored'))
   const pg = usePaged(list, 25)
 
-  const sug = useMemo(() => new Map(open.map((l) => [l.id, suggestShop(l.narration, l.credit_paise, shopList, dueBy)])), [open, shopList, dueBy])
+  const billsBy = useMemo(() => { const m = new Map<string, BillLite[]>(); for (const b of bills.data ?? []) m.set(b.shop_id, [...(m.get(b.shop_id) ?? []), b]); return m }, [bills.data])
+  const sug = useMemo(() => new Map(open.map((l) => [l.id, suggestShop(l.narration, l.credit_paise, shopList, dueBy, billsBy, l.txn_date)])), [open, shopList, dueBy, billsBy])
+  /** For the shop picked on a line: a bill of exactly this amount that is still unpaid (this cheque pays it) or was already saved as paid. */
+  const hintOf = (l: Line, sid: string | null) => (sid ? billHint(billsBy.get(sid), l.credit_paise, l.txn_date, dueBy.get(sid) ?? 0) : null)
   const pickOf = (l: Line): Pick => {
     if (picks[l.id]) return picks[l.id]
     const s = sug.get(l.id)
@@ -129,9 +134,10 @@ export default function BankPage() {
   const strike = async () => {
     const total = ready.reduce((a, l) => a + l.credit_paise, 0)
     const shopsHit = new Set(ready.map((l) => idOf.get(pickOf(l).text.trim().toLowerCase()))).size
+    const twice = ready.filter((l) => hintOf(l, idOf.get(pickOf(l).text.trim().toLowerCase()) ?? null)?.kind === 'paid').length
     const sample = ready.slice(0, 6).map((l) => `${pickOf(l).text.split(' · ')[0]} ${formatPaise(l.credit_paise)}`).join('; ')
-    if (!(await confirm({ title: `Strike off ${ready.length} payments?`, confirm: 'Yes, strike off',
-      body: `${formatPaise(total)} across ${shopsHit} shops. Each shop's Khata goes down by its amount. ${sample}${ready.length > 6 ? ` and ${ready.length - 6} more` : ''}. You can undo any line later from Done.` }))) return
+    if (!(await confirm({ title: `Strike off ${ready.length} payments?`, confirm: 'Yes, strike off', danger: twice > 0,
+      body: `${twice ? `WARNING: ${twice} of these look already paid (the bill was saved as paid), so they would be paid twice. ` : ''}${formatPaise(total)} across ${shopsHit} shops. Each shop's Khata goes down by its amount. ${sample}${ready.length > 6 ? ` and ${ready.length - 6} more` : ''}. You can undo any line later from Done.` }))) return
     setBusy('apply'); setMsg(null)
     let ok = 0; const bad: string[] = []
     for (const l of ready) {
@@ -198,6 +204,7 @@ export default function BankPage() {
             <tbody>{pg.rows.map((l) => {
               const p = pickOf(l); const s = sug.get(l.id)
               const sid = idOf.get(p.text.trim().toLowerCase()) ?? l.shop_id ?? null
+              const hint = view === 'match' ? hintOf(l, sid) : null
               return (
                 <tr key={l.id}>
                   <td className="num" data-label="Date">{dmy(l.txn_date)}<div className="cell-sub">{l.account === 'fortifit' ? 'Fortifit' : 'KD Foods'}</div></td>
@@ -209,7 +216,9 @@ export default function BankPage() {
                       <input list="bank-shops" style={{ width: '100%' }} value={p.text} placeholder="Type the shop name" aria-label="Shop that paid" data-testid="bank-shop"
                         onChange={(e) => setPick(l.id, { text: e.target.value, on: idOf.has(e.target.value.trim().toLowerCase()) })} />
                       {sid && <div className="cell-sub">Due now {formatPaise(dueBy.get(sid) ?? 0)} → after {formatPaise((dueBy.get(sid) ?? 0) - l.credit_paise)}</div>}
-                      {sid && (dueBy.get(sid) ?? 0) < l.credit_paise && <span className="badge badge-amber">More than this shop's due. Right shop?</span>}
+                      {sid && hint?.kind === 'open' && <span className="badge badge-blue">Pays unpaid bill {hint.bill.number}</span>}
+                      {sid && hint?.kind === 'paid' && <span className="badge badge-amber" data-testid="bank-already">Bill {hint.bill.number} ({dmy(hint.bill.created_at.slice(0, 10))}) of exactly this amount was already saved as paid ({hint.bill.payment_mode}). Striking off would pay it twice.</span>}
+                      {sid && !hint && (dueBy.get(sid) ?? 0) < l.credit_paise && <span className="badge badge-amber">More than this shop's due. Right shop?</span>}
                       {!p.text && s && !s.confident && <button type="button" className="btn-sm" style={{ marginTop: 4 }} onClick={() => setPick(l.id, { text: label.get(s.shopId) ?? '', on: true })}>
                         Maybe {label.get(s.shopId)?.split(' · ')[0]} ({s.why})</button>}
                     </div>) : <b>{label.get(l.shop_id ?? '') ?? '—'}</b>}
