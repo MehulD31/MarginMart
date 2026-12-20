@@ -2,7 +2,7 @@ import { useState, type ReactElement } from 'react'
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { BarChart3, Bot, BookOpen, Landmark, Boxes, Building2, Calculator, Coins, FileText, Gift, PhoneCall, Radio, ShoppingCart, ClipboardCheck, ClipboardList, Ellipsis, History, Inbox, LayoutDashboard, Navigation, LogOut, Package, Receipt, Route as RouteIcon, Store, Tags, TrendingUp, Truck, Users, Wallet, type LucideIcon } from 'lucide-react'
+import { BarChart3, Bot, BookOpen, FileUp, Landmark, Boxes, Building2, Calculator, Coins, FileText, Gift, PhoneCall, Radio, ShoppingCart, ClipboardCheck, ClipboardList, Ellipsis, History, Inbox, LayoutDashboard, Navigation, LogOut, Package, Receipt, Route as RouteIcon, Store, Tags, TrendingUp, Truck, Users, Wallet, type LucideIcon } from 'lucide-react'
 import { useAuth } from '../../shared/api/auth'
 import { useFitTables } from '../../shared/ui/useFitTables'
 import { useStockWatch } from '../../shared/api/db'
@@ -31,6 +31,7 @@ import LivePage from './LivePage'
 import CounterSalesPage from './CounterSalesPage'
 import MoneyPage from './MoneyPage'
 import ChequesPage from './ChequesPage'
+import BankPage from './BankPage'
 import GstBillsPage from './GstBillsPage'
 import { tabOf } from './cheque'
 import { useCheques } from './chequeData'
@@ -85,6 +86,7 @@ export default function AdminApp() {
     { to: 'gst-bills', label: t('nav.gstBills'), icon: FileText },
     { to: 'khata', label: t('nav.khata'), icon: BookOpen },
     { to: 'cheques', label: t('nav.cheques'), icon: Landmark, badge: chequesDue },
+    ...(profile?.role === 'admin' ? [{ to: 'bank', label: t('nav.bank'), icon: FileUp }] : []),
     { to: 'buying', label: t('nav.buying'), icon: TrendingUp },
     ...(profile?.role === 'admin' || profile?.role === 'manager' ? [{ to: 'money', label: t('nav.money'), icon: Wallet, badge: moneyLate }] : []),
     ...(profile?.role === 'admin' ? [{ to: 'kharcha', label: t('nav.kharcha'), icon: Coins }] : []),
@@ -161,6 +163,7 @@ export default function AdminApp() {
           <Route path="sales" element={<CounterSalesPage />} />
           <Route path="khata" element={<KhataPage />} />
         <Route path="cheques" element={<ChequesPage />} />
+          <Route path="bank" element={adminOnly(<BankPage />)} />
         <Route path="gst-bills" element={<GstBillsPage />} />
       <Route path="buying" element={<BuyingPage />} />
           <Route path="money" element={<MoneyPage />} />

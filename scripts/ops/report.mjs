@@ -91,6 +91,20 @@ export function chequeText(c) {
   return L.length ? ['', ...L].join('\n') : null
 }
 
+/** Morning bank-statement block (owner, 19 Dec 2026): the statement is uploaded every ~5 days and strikes cheques off the khata.
+ *  stmts = [{account, created_at}], pending = credit lines not struck off yet that look like cheques. null when nothing to say.
+ *  Fortifit is the old account: only asked for until its first upload; KD Foods every 5 days. */
+export function bankText(stmts, pending, today) {
+  const last = (a) => (stmts ?? []).filter((s) => s.account === a).map((s) => s.created_at.slice(0, 10)).sort().pop() ?? null
+  const days = (d) => Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${d}T00:00:00Z`)) / 864e5)
+  const L = []
+  const kd = last('kdfoods'), fort = last('fortifit')
+  if (!kd) L.push('• KD Foods account ka statement abhi tak upload nahi hua')
+  else if (days(kd) > 5) L.push(`• KD Foods statement ${days(kd)} din se upload nahi hua`)
+  if (!fort) L.push('• Fortifit account ka purana statement upload karna baaki hai')
+  if (n(pending) > 0) L.push(`• ${n(pending)} cheque credit abhi dukan se match nahi hue`)
+  return L.length ? ['', '🏦 Bank statement (website → Bank statement):', ...L].join('\n') : null
+}
 /** One Telegram alert for a bounced cheque (events job, once per cheque). */
 export function bounceText(x) {
   return `🔴 Cheque bounce: ${x.shop} · ${rs(x.amount_paise)} · ${x.bank} ${x.cheque_no}${x.reason ? `\nKaaran: ${x.reason}` : ''}\n${rs(x.amount_paise)} wapas dukan ke khata me chadh gaya. Agla maal cash pe do.`

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bounceText, chequeText, dayText, gstAutoText, rs, smartText, stockText, weekText } from './report.mjs'
+import { bankText, bounceText, chequeText, dayText, gstAutoText, rs, smartText, stockText, weekText } from './report.mjs'
 
 const empty = { day: '2026-11-08', counter: { bills: 0, cases: 0, total_paise: 0, cash_paise: 0, upi_paise: 0, margin_paise: 0, below_cost_lines: 0 },
   route: { bills: 0, cases: 0, total_paise: 0 }, collected: { cash_paise: 0, upi_paise: 0 }, top_items: [], trucks: [], open_orders_tomorrow: 0 }
@@ -65,6 +65,18 @@ describe('smartText', () => {
   it('says nothing when there are no bills', () => { expect(smartText({ kpi: { all: { bills: 0 } } })).toBeNull() })
 })
 
+describe('bank statement (morning)', () => {
+  const s = (account, created_at) => ({ account, created_at: `${created_at}T05:00:00Z` })
+  it('asks for the first uploads, then every 5 days, and counts cheques waiting', () => {
+    expect(bankText([], 0, '2026-12-20')).toContain('KD Foods account ka statement abhi tak upload nahi hua')
+    expect(bankText([], 0, '2026-12-20')).toContain('Fortifit account ka purana statement')
+    expect(bankText([s('kdfoods', '2026-12-10'), s('fortifit', '2026-12-10')], 0, '2026-12-17')).toContain('7 din se upload nahi hua')
+    expect(bankText([s('kdfoods', '2026-12-18'), s('fortifit', '2026-12-10')], 3, '2026-12-20')).toBe('\n🏦 Bank statement (website → Bank statement):\n• 3 cheque credit abhi dukan se match nahi hue')
+  })
+  it('says nothing when all is up to date', () => {
+    expect(bankText([s('kdfoods', '2026-12-18'), s('fortifit', '2026-12-10')], 0, '2026-12-20')).toBeNull()
+  })
+})
 describe('cheques (morning, events)', () => {
   const x = (o) => ({ shop: 'Sao Kirana', amount_paise: 600000, bank: 'SBI', cheque_no: '123456', cheque_date: '2026-12-14', days: 0, ...o })
   it('deposit today, date soon, not cleared, expiring', () => {

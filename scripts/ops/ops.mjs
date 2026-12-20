@@ -12,7 +12,7 @@
 import { askJson, db, env, rs, say, tg, todayIST, addDays } from '../scheme-bot/lib.mjs'
 import { syncOms } from './oms-sync.mjs'
 import { idleLowText, item, monthRange, reorderCard, reorderText, remindText, toCsv, truckLoad, waLink } from './format.mjs'
-import { dayText, weekText, smartText, stockText, chequeText, bounceText, gstAutoText } from './report.mjs'
+import { dayText, weekText, smartText, stockText, chequeText, bankText, bounceText, gstAutoText } from './report.mjs'
 import { PHONE, RATE_PUBLIC, dmReply, needsAutoReply, rateDm, wantsRate, waShare } from './media.mjs'
 import { describe, esc, groupRows, split as splitLines, windowOf } from './activity.mjs'
 import * as ADS from './ads.mjs'
@@ -65,6 +65,13 @@ async function morning() {
   if (live.length) { L.push('', '🚚 Aaj ke truck:'); for (const p of live) L.push(`• ${p.name}: ${p.orders} order · ${p.status}`) }
   else L.push('', '🚚 Aaj koi route plan nahi.')
   // cheques to bank today, dates coming up, deposited but not marked cleared, about to expire (owner, 14 Dec 2026)
+  // bank statement every ~5 days: overdue upload + cheque credits still waiting for a shop (owner, 19 Dec 2026)
+  try {
+    const st = await db('bank_statement?select=account,created_at&order=created_at.desc&limit=50')
+    const open = await db('bank_line?status=eq.new&select=narration,ref,cheque_no&limit=1000')
+    const pending = open.filter((x) => x.cheque_no || /\b(chq|cheque|chk|clg|clearing|cts)\b/i.test(`${x.narration} ${x.ref}`)).length
+    const bt = bankText(st, pending, today); if (bt) L.push(bt)
+  } catch (e) { console.log('bank statement', e.message) }
   try { const ct = chequeText(await rpc('cheques_due', {})); if (ct) L.push(ct) } catch (e) { console.log('cheques', e.message); L.push('', '⚠️ Cheque list load nahi hui, website → Cheques dekho.') }
   for (const s of schemes) {
     const tag = s.starts_today ? '🆕 Aaj se scheme' : s.days_left === 0 ? '⏰ Scheme aaj khatam' : '⏰ Scheme kal khatam'
