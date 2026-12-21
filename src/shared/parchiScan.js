@@ -147,3 +147,36 @@ export function matchBills(slips, bills) {
   })
   return { rows, extra: left }
 }
+
+// ---------------------------------------------------------------- one page, two readers, retries
+
+const RETRY_STATUS = new Set([0, 429, 500, 502, 503, 504])
+
+/** Read one page with both readers at the same time. `post(reader, image)` does the HTTP call and returns { status, json }. A busy / rate-limited
+ *  answer is retried after a pause (the free AI key is often busy); `wait` is injectable so tests run instantly. If only one reader ever answers,
+ *  its slips come back flagged 'one_reader'; if neither does, it throws. */
+export async function readPage(post, image, { delays = [6000, 15000, 30000], wait = (ms) => new Promise((ok) => setTimeout(ok, ms)), onStatus = () => {} } = {}) {
+  const one = async (reader) => {
+    let last = null
+    for (let n = 0; n <= delays.length; n++) {
+      if (n) { onStatus(`${reader === 'a' ? 'Reader 1' : 'Reader 2'}: AI busy, trying again (${n}/${delays.length})`); await wait(delays[n - 1]) }
+      let r
+      try { r = await post(reader, image) } catch (e) { r = { status: 0, json: { error: String(e?.message ?? e) } } }
+      last = r
+      if (r.status === 200 && r.json?.data) return { ok: true, reader, model: r.json.model, ms: r.json.ms, tries: n + 1, data: r.json.data }
+      if (!RETRY_STATUS.has(r.status)) break
+    }
+    return { ok: false, reader, status: last?.status ?? 0, error: last?.json?.error ?? 'failed', tries: delays.length + 1 }
+  }
+  const [a, b] = await Promise.all([one('a'), one('b')])
+  const info = [a, b].map(({ data, ...x }) => x)
+  if (!a.ok && !b.ok) { const e = new Error(a.status === 401 || b.status === 401 ? 'LOGIN' : 'BUSY'); e.readers = info; throw e }
+  const first = a.ok ? a : b
+  let slips, notes
+  if (a.ok && b.ok) ({ slips, notes } = mergeReadings(a.data?.slips, b.data?.slips))
+  else {
+    notes = [`Only reader ${first.reader === 'a' ? 1 : 2} answered`]
+    slips = (first.data?.slips ?? []).map((raw) => { const s = cleanSlip(raw); return { ...s, flags: [...checkSlip(s), { code: 'one_reader', msg: 'Second reader did not answer' }], alt: null } })
+  }
+  return { slips, notes, readers: info, unreadable: (first.data?.unreadable ?? []).map((x) => String(x).slice(0, 120)).slice(0, 6), page_total: num(first.data?.page_total) }
+}

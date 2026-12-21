@@ -16,3 +16,7 @@ export function mergeReadings(a: unknown[] | undefined, b: unknown[] | undefined
 export function confidence(slip: Pick<ScanSlip, 'flags'>): 'ok' | 'check' | 'bad'
 export function matchBills<T extends ScanBill>(slips: Pick<ScanSlip, 'shop' | 'total'>[], bills: T[]): {
   rows: { status: 'match' | 'amount' | 'missing' | 'unread'; bill: T | null }[]; extra: T[] }
+export interface ReaderInfo { reader: 'a' | 'b'; ok: boolean; model?: string; ms?: number; status?: number; error?: string; tries: number }
+export function readPage(post: (reader: 'a' | 'b', image: string) => Promise<{ status: number; json: Record<string, unknown> & { data?: { slips?: unknown[]; unreadable?: unknown[]; page_total?: unknown }; model?: string; ms?: number; error?: string } }>, image: string,
+  opts?: { delays?: number[]; wait?: (ms: number) => Promise<void>; onStatus?: (msg: string) => void }): Promise<{
+  slips: ScanSlip[]; notes: string[]; readers: ReaderInfo[]; unreadable: string[]; page_total: number | null }>

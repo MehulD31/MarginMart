@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkSlip, cleanSlip, confidence, lineSum, matchBills, mergeReadings, nameScore, num } from './parchiScan.js'
+import { checkSlip, cleanSlip, confidence, lineSum, matchBills, mergeReadings, nameScore, num, readPage } from './parchiScan.js'
 
 // The 21 Dec sample page (a steel invoice with a handwritten tally): 7 lines, written total 42,311 (printed 42,312, ₹1 rounding).
 const tally = {
@@ -101,5 +101,42 @@ describe('slips against the bills in the app', () => {
   })
   it('an unread total is not a mismatch', () => {
     expect(matchBills([{ shop: 'Om Juice', total: null }], bills).rows[0].status).toBe('unread')
+  })
+})
+
+describe('one page, two readers, retries', () => {
+  const slip = { bill_no: '614', date: '2026-12-21', shop: 'Dubey Pan', items: [{ item: 'Soda', qty: 1, rate: 380, amount: 380 }, { item: 'HOO', qty: 2, rate: 530, amount: 1060 }], total: 1440, paid_amount: null, balance: null }
+  const ok = (model: string, slips = [slip]) => ({ status: 200, json: { model, ms: 1000, data: { slips, unreadable: [] } } })
+  const busy = { status: 503, json: { error: 'AI busy' } }
+  const instant = { delays: [1, 1, 1], wait: async () => {} }
+  it('both readers answer: merged, no flags', async () => {
+    const r = await readPage(async (rd) => ok(rd === 'a' ? 'm1' : 'm2'), 'img', instant)
+    expect(r.slips).toHaveLength(1)
+    expect(confidence(r.slips[0])).toBe('ok')
+    expect(r.slips[0]).toMatchObject({ billNo: '614', date: '2026-12-21', total: 1440 })
+    expect(r.readers.map((x) => x.ok)).toEqual([true, true])
+  })
+  it('a busy answer is retried, then it works', async () => {
+    let n = 0
+    const msgs: string[] = []
+    const r = await readPage(async (rd) => (rd === 'a' && n++ < 2 ? busy : ok('m')), 'img', { ...instant, onStatus: (m) => msgs.push(m) })
+    expect(r.readers[0]).toMatchObject({ ok: true, tries: 3 })
+    expect(msgs[0]).toContain('Reader 1')
+  })
+  it('one reader never answers: its slips come back flagged', async () => {
+    const r = await readPage(async (rd) => (rd === 'b' ? busy : ok('m')), 'img', instant)
+    expect(r.readers.map((x) => x.ok)).toEqual([true, false])
+    expect(r.slips[0].flags.map((f) => f.code)).toContain('one_reader')
+    expect(confidence(r.slips[0])).toBe('check')
+  })
+  it('both fail: throws BUSY, or LOGIN on 401, and does not retry a 401', async () => {
+    await expect(readPage(async () => busy, 'img', instant)).rejects.toThrow('BUSY')
+    let calls = 0
+    await expect(readPage(async () => { calls++; return { status: 401, json: { error: 'x' } } }, 'img', instant)).rejects.toThrow('LOGIN')
+    expect(calls).toBe(2)
+  })
+  it('a network error counts as busy', async () => {
+    const r = await readPage(async (rd) => { if (rd === 'a') throw new Error('network'); return ok('m') }, 'img', instant)
+    expect(r.readers[0].ok).toBe(false)
   })
 })

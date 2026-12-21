@@ -1,7 +1,6 @@
-// Website "Scan parchis": POST { image: base64 jpeg, page?: n } -> one page read by TWO Gemini models (free key), merged and checked.
+// Website "Scan parchis": POST { image: base64 jpeg, reader: 'a' | 'b' } -> ONE reader's reading of one page (free Gemini key).
 // Needs the caller's Supabase login (admin or manager). The AI key stays here; the browser only gets the result and nothing is saved here.
-// The merge, the arithmetic checks and the bill comparison are in src/shared/parchiScan.js (unit-tested); this file only talks to the AI.
-import { mergeReadings, cleanSlip, checkSlip } from '../src/shared/parchiScan.js'
+// The browser calls it twice per page (reader a and reader b, with different models and wording) and merges the two answers with\n// src/shared/parchiScan.js (unit-tested), so one slow or busy model never fails a page: each call walks its own model list and the browser retries.
 const env = new Proxy({}, { get: (_, k) => String(process.env[k] ?? '').trim() })
 
 async function caller(req) {
@@ -33,26 +32,25 @@ Rules, follow exactly:
 Return ONLY JSON of this shape:
 {"slips": [{"bill_no": "", "date": null, "shop": "", "shop_roman": "", "items": [{"item": "", "qty": 0, "unit": null, "rate": 0, "amount": 0, "doubt": false}], "total": 0, "paid_amount": null, "balance": null, "balance_text": null, "paid": null, "note": null, "doubt": []}], "page_total": null, "unreadable": []}
 "unreadable" lists parts of the page you could not read at all (e.g. "bottom third faded"). If the page has no bill, return {"slips": [], "page_total": null, "unreadable": ["no bill on this page"]}.`
-/** One model reads the page. Returns { ok, model, ms, data | error }. One retry after a rate limit (the free key answers 429 when busy). */
-async function read(model, image, timeoutMs) {
+// Reader a: the stronger model first. Reader b: a different model first, plus different wording, so the two make different mistakes.
+const CHAIN = { a: ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest'], b: ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.5-flash'] }
+const EXTRA = { a: '', b: '\n\nRead the Total, Paid and Bal. lines first, then each item line from the bottom up. Look at every digit twice before you write it.' }
+
+/** One model reads the page. Returns { ok, model, ms, status, data | error }. */
+async function read(model, reader, image, timeoutMs) {
   const t0 = Date.now()
-  for (const attempt of [0, 1]) {
-    if (attempt) await new Promise((ok) => setTimeout(ok, 3000))
-    try {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST', signal: AbortSignal.timeout(timeoutMs), headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
-        body: JSON.stringify({ contents: [{ parts: [{ text: PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: image } }] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0 } }) })
-      if (r.status === 429 && !attempt) continue
-      const j = await r.json().catch(() => ({}))
-      const t = (j?.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join('')
-      if (!t) return { ok: false, model, ms: Date.now() - t0, error: `${r.status} ${JSON.stringify(j?.error ?? j).slice(0, 140)}` }
-      return { ok: true, model, ms: Date.now() - t0, data: JSON.parse(t) }
-    } catch (e) {
-      if (attempt) return { ok: false, model, ms: Date.now() - t0, error: e.name === 'TimeoutError' ? 'too slow' : String(e.message).slice(0, 120) }
-    }
+  try {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST', signal: AbortSignal.timeout(timeoutMs), headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
+      body: JSON.stringify({ contents: [{ parts: [{ text: PROMPT + EXTRA[reader] }, { inline_data: { mime_type: 'image/jpeg', data: image } }] }],
+        generationConfig: { responseMimeType: 'application/json', temperature: reader === 'a' ? 0 : 0.2 } }) })
+    const j = await r.json().catch(() => ({}))
+    const t = (j?.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join('')
+    if (!t) return { ok: false, model, ms: Date.now() - t0, status: r.status, error: String(j?.error?.message ?? 'empty answer').slice(0, 120) }
+    return { ok: true, model, ms: Date.now() - t0, status: r.status, data: JSON.parse(t) }
+  } catch (e) {
+    return { ok: false, model, ms: Date.now() - t0, status: 0, error: e.name === 'TimeoutError' ? 'too slow' : String(e.message).slice(0, 120) }
   }
-  return { ok: false, model, ms: Date.now() - t0, error: 'busy' }
 }
 
 export default async function handler(req, res) {
@@ -60,21 +58,21 @@ export default async function handler(req, res) {
   try {
     if (!(await caller(req))) return res.status(401).json({ error: 'Login dobara karo (sirf admin/manager).' })
     const b = typeof req.body === 'string' ? JSON.parse(req.body) : req.body ?? {}
+    const reader = b.reader === 'b' ? 'b' : 'a'
     const image = String(b.image ?? '').replace(/^data:image\/\w+;base64,/, '')
     if (image.length < 2000) return res.status(400).json({ error: 'Page ki photo nahi mili.' })
     if (image.length > 4_000_000) return res.status(413).json({ error: 'Photo bahut badi hai, chhoti karke bhejo.' })
-    // two different models read the same page at the same time; the second only checks the first
-    const [a, c] = await Promise.all([read('gemini-3.5-flash', image, 50000), read('gemini-3.1-flash-lite', image, 50000)])
-    const first = a.ok ? a : c.ok ? c : null
-    if (!first) return res.status(502).json({ error: 'AI abhi busy hai, 1 minute baad dobara try karo.', readers: [a, c].map(({ data, ...x }) => x) })
-    const second = first === a ? (c.ok ? c : null) : null
-    const { slips, notes } = second ? mergeReadings(first.data?.slips, second.data?.slips) : { slips: (first.data?.slips ?? []).map((s) => { const x = cleanSlip(s); return { ...x, flags: [...checkSlip(x), { code: 'one_reader', msg: 'Second reader was not available' }], alt: null } }), notes: [] }
-    return res.status(200).json({
-      date: /^\d{4}-\d{2}-\d{2}$/.test(String(first.data?.date ?? '')) ? first.data.date : null,
-      page_total: Number.isFinite(Number(first.data?.page_total)) ? Number(first.data.page_total) : null,
-      unreadable: (first.data?.unreadable ?? []).map((x) => String(x).slice(0, 120)).slice(0, 6), slips, notes,
-      readers: [a, c].map(({ data, ...x }) => x), raw: b.debug ? { a: a.data ?? null, b: c.data ?? null } : undefined,
-    })
+    const t0 = Date.now(), tried = []
+    for (const model of CHAIN[reader]) {
+      const left = 55_000 - (Date.now() - t0)
+      if (left < 6000) break
+      const r = await read(model, reader, image, Math.min(26_000, left))
+      if (r.ok) return res.status(200).json({ reader, model: r.model, ms: Date.now() - t0, tried, data: r.data })
+      tried.push(`${model}:${r.status || r.error}`)
+      if (r.status === 429 || r.status === 503) await new Promise((ok) => setTimeout(ok, 1200))
+    }
+    // every model said busy / quota: tell the browser to wait and retry (it shows "AI busy, retrying")
+    return res.status(503).json({ error: 'AI busy', retry: true, tried })
   } catch (e) {
     console.error('scan-parchi', e?.message)
     return res.status(422).json({ error: String(e?.message ?? 'Kuch gadbad hui').slice(0, 200) })
