@@ -1,0 +1,149 @@
+// Scanned parchis (owner, 21 Dec 2026): the manager uploads the day's handwritten parchis as a PDF; an AI reads each page twice (two models),
+// and this file does everything that does NOT trust the AI: clean the numbers, check the arithmetic, merge the two readings, flag every doubt,
+// and compare the slips with the bills already entered in the app. Pure, so the Vercel function (api/scan-parchi.js) and the page share it,
+// and parchiScan.test.js checks it. Money here is in rupees (what is written on paper); the app side converts to paise.
+
+/** "1,200", "₹ 1200/-", "12.50", 12.5, "Rs. 3,162.00" -> number, else null. */
+export function num(v) {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null
+  const s = String(v ?? '').replace(/[₹,\s]/g, '').replace(/^rs\.?/i, '').replace(/\/-?$/, '').replace(/[^\d.\-]/g, '')
+  if (!s || s === '-' || s === '.') return null
+  const n = Number(s)
+  return Number.isFinite(n) ? n : null
+}
+const r2 = (n) => Math.round(n * 100) / 100
+const text = (v, max = 120) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
+
+/** One slip as the AI returned it, tidied: numbers are numbers, texts are short, missing parts are null. */
+export function cleanSlip(raw) {
+  const items = (Array.isArray(raw?.items) ? raw.items : []).map((i) => ({
+    item: text(i?.item, 80), qty: num(i?.qty), unit: text(i?.unit, 12) || null, rate: num(i?.rate), amount: num(i?.amount), doubt: !!i?.doubt,
+  })).filter((i) => i.item || i.qty !== null || i.amount !== null)
+  const paid = String(raw?.paid ?? '').toLowerCase()
+  return {
+    shop: text(raw?.shop, 80), items, total: num(raw?.total),
+    paid: /^(paid|cash|upi|jama)/.test(paid) ? 'paid' : /^(unpaid|udhar|credit|baki|due)/.test(paid) ? 'unpaid' : /part/.test(paid) ? 'part' : null,
+    billNo: text(raw?.bill_no ?? raw?.billNo, 20).replace(/[^0-9A-Za-z\-\/]/g, '') || null,
+    date: /^\d{4}-\d{2}-\d{2}$/.test(String(raw?.date ?? '')) ? String(raw.date) : null,
+    paidAmount: num(raw?.paid_amount ?? raw?.paidAmount), balance: num(raw?.balance),
+    note: text(raw?.note, 160) || null, doubt: Array.isArray(raw?.doubt) ? raw.doubt.map((d) => text(d, 60)).filter(Boolean).slice(0, 6) : [],
+  }
+}
+
+/** Arithmetic and completeness checks on one slip. Each flag: { code, line?, msg }. Rupee rounding on paper is normal, so line math allows ₹1. */
+export function checkSlip(s) {
+  const f = []
+  if (!s.shop) f.push({ code: 'no_shop', msg: 'Shop name not read' })
+  if (!s.items.length) f.push({ code: 'no_items', msg: 'No item lines read' })
+  let sum = 0, complete = true
+  s.items.forEach((i, n) => {
+    if (i.qty !== null && i.rate !== null && i.amount !== null) {
+      const calc = i.qty * i.rate
+      if (Math.abs(calc - i.amount) > Math.max(1, i.amount * 0.005)) f.push({ code: 'line_math', line: n, msg: `Line ${n + 1}: ${i.qty} × ${i.rate} = ${r2(calc)}, written ${i.amount}` })
+    } else if (i.amount === null && i.qty !== null && i.rate !== null) { /* amount can be worked out */ } else if (i.amount === null) {
+      f.push({ code: 'line_incomplete', line: n, msg: `Line ${n + 1}: no amount` })
+    }
+    if (i.qty !== null && i.qty <= 0) f.push({ code: 'line_qty', line: n, msg: `Line ${n + 1}: quantity ${i.qty}` })
+    if (i.doubt) f.push({ code: 'line_doubt', line: n, msg: `Line ${n + 1}: reader was unsure` })
+    const a = i.amount ?? (i.qty !== null && i.rate !== null ? i.qty * i.rate : null)
+    if (a === null) complete = false; else sum += a
+  })
+  if (s.total === null) f.push({ code: 'no_total', msg: 'Total not read' })
+  else if (s.items.length && complete && Math.abs(sum - s.total) > Math.max(1, s.items.length * 0.5)) f.push({ code: 'sum_mismatch', msg: `Lines add up to ${r2(sum)}, total written ${s.total}` })
+  if (s.total !== null && s.total <= 0) f.push({ code: 'total_bad', msg: `Total ${s.total}` })
+  if (s.total !== null && s.paidAmount !== null && s.balance !== null && Math.abs(s.paidAmount + s.balance - s.total) > 1) f.push({ code: 'pay_math', msg: `Paid ${s.paidAmount} + balance ${s.balance} is not the total ${s.total}` })
+  if (s.total !== null && s.paidAmount !== null && s.paidAmount > s.total + 1) f.push({ code: 'pay_math', msg: `Paid ${s.paidAmount} is more than the total ${s.total}` })
+  return f
+}
+
+/** The lines' own sum (rupees), using qty × rate where an amount is missing; null when a line cannot be priced. */
+export function lineSum(s) {
+  let sum = 0
+  for (const i of s.items) { const a = i.amount ?? (i.qty !== null && i.rate !== null ? i.qty * i.rate : null); if (a === null) return null; sum += a }
+  return r2(sum)
+}
+
+// ---------------------------------------------------------------- comparing names
+
+const STOP = new Set(['kirana', 'store', 'stores', 'general', 'daily', 'needs', 'shop', 'the', 'and', 'agency', 'traders', 'trading', 'mart', 'point', 'centre', 'center', 'provision', 'bhilai', 'ji', 'sri', 'shri', 'new'])
+const squash = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+const toks = (s) => new Set(String(s ?? '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !STOP.has(w)))
+const bigrams = (s) => { const m = new Map(); for (let i = 0; i < s.length - 1; i++) { const g = s.slice(i, i + 2); m.set(g, (m.get(g) ?? 0) + 1) } return m }
+/** 0..1: how alike two shop names are (shared words, or letters when spelling differs: "Sao Kirana" / "Sahu Kirana"). */
+export function nameScore(a, b) {
+  const sa = squash(a), sb = squash(b)
+  if (!sa || !sb) return 0
+  if (sa === sb) return 1
+  const ta = toks(a), tb = toks(b)
+  let tok = 0
+  if (ta.size && tb.size) { let hit = 0; for (const w of ta) if (tb.has(w)) hit++; tok = hit / Math.min(ta.size, tb.size) }
+  const ga = bigrams(sa), gb = bigrams(sb); let inter = 0, na = 0, nb = 0
+  for (const [g, c] of ga) { inter += Math.min(c, gb.get(g) ?? 0); na += c }
+  for (const c of gb.values()) nb += c
+  const dice = na + nb ? (2 * inter) / (na + nb) : 0
+  return Math.max(tok * 0.95, dice)
+}
+
+// ---------------------------------------------------------------- two readings -> one
+
+/** Merge reader A (primary) and reader B (check). Slips are paired by shop-name likeness and total. Anything B read differently is kept as `alt`
+ *  so the manager sees both; a slip only B saw, or only A, is flagged. Returns { slips, notes }. */
+export function mergeReadings(a, b) {
+  const A = (a ?? []).map(cleanSlip), B = (b ?? []).map(cleanSlip)
+  const used = new Set(), notes = []
+  const out = A.map((s) => {
+    let best = -1, bs = 0
+    B.forEach((t, j) => {
+      if (used.has(j)) return
+      let sc = nameScore(s.shop, t.shop)
+      if (s.billNo && t.billNo && s.billNo === t.billNo) sc += 1
+      if (s.total !== null && t.total !== null && Math.abs(s.total - t.total) <= 1) sc += 0.5
+      if (sc > bs) { bs = sc; best = j }
+    })
+    const flags = checkSlip(s)
+    if (best < 0 || bs < 0.55) { flags.push({ code: 'one_reader', msg: 'Only one reader found this slip' }); return { ...s, flags, alt: null } }
+    used.add(best)
+    const t = B[best], alt = {}
+    if (nameScore(s.shop, t.shop) < 0.8) alt.shop = t.shop
+    if (s.total !== t.total) alt.total = t.total
+    if (s.billNo !== t.billNo && (s.billNo || t.billNo)) { alt.billNo = t.billNo; flags.push({ code: 'readers_differ', msg: `Readers differ on the bill number (${s.billNo ?? '?'} / ${t.billNo ?? '?'})` }) }
+    if (s.paidAmount !== t.paidAmount) alt.paidAmount = t.paidAmount
+    if (s.items.length !== t.items.length) { alt.lines = t.items.length; flags.push({ code: 'readers_lines', msg: `Readers found ${s.items.length} and ${t.items.length} lines` }) }
+    else s.items.forEach((i, n) => {
+      const j = t.items[n], d = {}
+      if (i.qty !== j.qty) d.qty = j.qty
+      if (i.rate !== j.rate) d.rate = j.rate
+      if (i.amount !== j.amount) d.amount = j.amount
+      if (Object.keys(d).length) { alt.items = { ...(alt.items ?? {}), [n]: d }; flags.push({ code: 'readers_differ', line: n, msg: `Line ${n + 1}: readers differ (${Object.entries(d).map(([k, v]) => `${k} ${i[k] ?? '?'} / ${v ?? '?'}`).join(', ')})` }) }
+    })
+    if (alt.shop || alt.total !== undefined) flags.push({ code: 'readers_differ', msg: `Readers differ${alt.shop ? ` on the shop (${s.shop} / ${alt.shop})` : ''}${alt.total !== undefined ? ` on the total (${s.total ?? '?'} / ${alt.total ?? '?'})` : ''}` })
+    return { ...s, flags, alt: Object.keys(alt).length ? alt : null }
+  })
+  B.forEach((t, j) => { if (!used.has(j)) { notes.push(`Reader B also found "${t.shop || '?'}" ${t.total ?? ''}, reader A did not`); out.push({ ...t, flags: [...checkSlip(t), { code: 'one_reader', msg: 'Only one reader found this slip' }], alt: null, fromB: true }) } })
+  return { slips: out, notes }
+}
+
+/** How sure to be about a slip: 'ok' (both readers agree, arithmetic holds), 'check' (a flag the manager should look at), 'bad' (something is missing). */
+export function confidence(slip) {
+  const codes = new Set((slip.flags ?? []).map((f) => f.code))
+  if (codes.has('no_total') || codes.has('no_items') || codes.has('no_shop')) return 'bad'
+  return codes.size ? 'check' : 'ok'
+}
+
+// ---------------------------------------------------------------- slips vs the bills already in the app
+
+/** Compare slips with the day's bills. bills: [{ id, number, shop, total_paise }]. A slip is 'match' (same shop, same total), 'amount' (the shop has a
+ *  bill that day for another amount), or 'missing' (no bill for that shop). Bills no slip points at come back as `extra`. Each bill is used once. */
+export function matchBills(slips, bills) {
+  const left = bills.map((b) => ({ ...b, rupees: b.total_paise / 100 }))
+  const take = (b) => left.splice(left.indexOf(b), 1)
+  const rows = slips.map((s) => {
+    if (s.total === null) return { status: 'unread', bill: null }
+    const cands = left.map((b) => ({ b, n: nameScore(s.shop, b.shop) })).filter((x) => x.n >= 0.6).sort((x, y) => y.n - x.n)
+    const same = cands.find((x) => Math.abs(x.b.rupees - s.total) <= 1)
+    if (same) { take(same.b); return { status: 'match', bill: same.b } }
+    if (cands.length) { const c = cands[0].b; take(c); return { status: 'amount', bill: c } }
+    return { status: 'missing', bill: null }
+  })
+  return { rows, extra: left }
+}

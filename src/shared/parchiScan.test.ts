@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest'
+import { checkSlip, cleanSlip, confidence, lineSum, matchBills, mergeReadings, nameScore, num } from './parchiScan.js'
+
+// The 21 Dec sample page (a steel invoice with a handwritten tally): 7 lines, written total 42,311 (printed 42,312, ₹1 rounding).
+const tally = {
+  shop: 'KD Food', total: '42,311', paid: '',
+  items: [
+    { item: 'MS pipe', qty: 240, rate: 52.5, amount: 12600 }, { item: 'MS angle', qty: 209.5, rate: 49.5, amount: 10370 },
+    { item: 'MS angle', qty: 95, rate: 50.5, amount: 4797 }, { item: 'MS channel', qty: 108.5, rate: 51.5, amount: 5588 },
+    { item: 'MS flat', qty: 72, rate: 50.5, amount: 3636 }, { item: 'MS pipe', qty: 57, rate: 52.5, amount: 2992 }, { item: 'MS flat', qty: 48, rate: 48.5, amount: 2328 },
+  ],
+}
+
+describe('numbers', () => {
+  it('reads what people write', () => {
+    expect(num('1,200')).toBe(1200); expect(num('₹ 3,162/-')).toBe(3162); expect(num('Rs. 12.50')).toBe(12.5); expect(num(7)).toBe(7)
+    expect(num('')).toBeNull(); expect(num('abc')).toBeNull(); expect(num(null)).toBeNull(); expect(num('-')).toBeNull()
+  })
+})
+
+describe('checking one slip', () => {
+  it('accepts the real tally: rupee rounding on paper is not an error', () => {
+    const s = cleanSlip(tally)
+    expect(s.total).toBe(42311)
+    expect(lineSum(s)).toBe(42311)
+    expect(checkSlip(s)).toEqual([])
+    expect(confidence({ flags: checkSlip(s) })).toBe('ok')
+  })
+  it('flags a line whose amount does not match qty × rate (a dropped zero)', () => {
+    const bad = cleanSlip({ ...tally, items: tally.items.map((i, n) => (n === 0 ? { ...i, amount: 1260 } : i)) })
+    const f = checkSlip(bad)
+    expect(f.map((x) => x.code)).toContain('line_math')
+    expect(f.map((x) => x.code)).toContain('sum_mismatch')
+    expect(f.find((x) => x.code === 'line_math')?.line).toBe(0)
+  })
+  it('flags a wrong total, a missing total, a missing shop', () => {
+    expect(checkSlip(cleanSlip({ ...tally, total: 43311 })).map((x) => x.code)).toEqual(['sum_mismatch'])
+    expect(checkSlip(cleanSlip({ ...tally, total: null })).map((x) => x.code)).toEqual(['no_total'])
+    expect(confidence({ flags: checkSlip(cleanSlip({ ...tally, shop: '' })) })).toBe('bad')
+  })
+  it('works out a missing amount from qty × rate, and says so when it cannot', () => {
+    expect(lineSum(cleanSlip({ items: [{ item: 'x', qty: 10, rate: 5 }], total: 50 }))).toBe(50)
+    expect(lineSum(cleanSlip({ items: [{ item: 'x', qty: 10 }], total: 50 }))).toBeNull()
+  })
+})
+
+describe('shop names', () => {
+  it('knows spelling slips', () => {
+    expect(nameScore('Sao Kirana', 'Sao Kirana')).toBe(1)
+    expect(nameScore('Miral Super Bazar', 'MIRAL SUPER BAZAR')).toBe(1)
+    expect(nameScore('Maa Bamleshwari', 'Maa Bamleshwari Kirana')).toBeGreaterThan(0.9)
+    expect(nameScore('Kalpna Icecream', 'Kalpana Ice Cream')).toBeGreaterThan(0.8)
+    expect(nameScore('Om Juice', 'Rainbow Bar')).toBeLessThan(0.4)
+    expect(nameScore('', 'x')).toBe(0)
+  })
+})
+
+describe('two readers', () => {
+  const a = [{ shop: 'Om Juice', total: 8640, items: [{ item: 'Sting', qty: 10, rate: 864, amount: 8640 }] }, { shop: 'Miral Super Bazar', total: 2384, items: [{ item: 'Pepsi', qty: 2, rate: 1192, amount: 2384 }] }]
+  it('agreeing readers give clean slips', () => {
+    const { slips } = mergeReadings(a, a)
+    expect(slips.map((s) => confidence(s))).toEqual(['ok', 'ok'])
+  })
+  it('shows both values where the readers disagree on a digit', () => {
+    const b = [{ ...a[0], total: 3640, items: [{ item: 'Sting', qty: 10, rate: 864, amount: 3640 }] }, a[1]]
+    const { slips } = mergeReadings(a, b)
+    expect(confidence(slips[0])).toBe('check')
+    expect(slips[0].alt).toMatchObject({ total: 3640, items: { 0: { amount: 3640 } } })
+    expect(slips[0].flags.map((f) => f.code)).toContain('readers_differ')
+    expect(confidence(slips[1])).toBe('ok')
+  })
+  it('flags a slip only one reader saw, either way round', () => {
+    const { slips, notes } = mergeReadings([a[0]], a)
+    expect(slips).toHaveLength(2)
+    expect(slips[1].fromB).toBe(true)
+    expect(slips[1].flags.map((f) => f.code)).toContain('one_reader')
+    expect(notes[0]).toContain('Miral')
+    expect(mergeReadings(a, [a[0]]).slips[1].flags.map((f) => f.code)).toContain('one_reader')
+  })
+  it('does not crash on junk', () => {
+    expect(mergeReadings(undefined, undefined)).toEqual({ slips: [], notes: [] })
+    expect(mergeReadings([null, {}], []).slips).toHaveLength(2)
+  })
+})
+
+describe('slips against the bills in the app', () => {
+  const bills = [
+    { id: '1', number: 'KD-00701', shop: 'Om Juice', total_paise: 864000 }, { id: '2', number: 'KD-00702', shop: 'Kalpna Icecream', total_paise: 316200 },
+    { id: '3', number: 'KD-00703', shop: 'Sao Kirana', total_paise: 500000 },
+  ]
+  it('matches on shop and amount, flags a different amount, a missing bill and an extra bill', () => {
+    const slips = [{ shop: 'OM JUICE', total: 8640 }, { shop: 'Kalpana Ice Cream', total: 3126 }, { shop: 'Rainbow Bar', total: 900 }]
+    const { rows, extra } = matchBills(slips, bills)
+    expect(rows.map((r) => r.status)).toEqual(['match', 'amount', 'missing'])
+    expect(rows[1].bill?.number).toBe('KD-00702')
+    expect(extra.map((b) => b.number)).toEqual(['KD-00703'])
+  })
+  it('uses each bill once (two slips for one shop need two bills)', () => {
+    const { rows } = matchBills([{ shop: 'Om Juice', total: 8640 }, { shop: 'Om Juice', total: 8640 }], bills)
+    expect(rows.map((r) => r.status)).toEqual(['match', 'missing'])
+  })
+  it('an unread total is not a mismatch', () => {
+    expect(matchBills([{ shop: 'Om Juice', total: null }], bills).rows[0].status).toBe('unread')
+  })
+})

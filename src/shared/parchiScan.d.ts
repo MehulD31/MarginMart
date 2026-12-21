@@ -1,0 +1,18 @@
+// Types for parchiScan.js (plain JS so the Vercel function api/scan-parchi.js can import it too).
+export interface ScanLine { item: string; qty: number | null; unit: string | null; rate: number | null; amount: number | null; doubt: boolean }
+export interface ScanFlag { code: string; line?: number; msg: string }
+export interface ScanSlip {
+  billNo: string | null; date: string | null; paidAmount: number | null; balance: number | null
+  shop: string; items: ScanLine[]; total: number | null; paid: 'paid' | 'unpaid' | 'part' | null; note: string | null; doubt: string[]
+  flags: ScanFlag[]; alt?: { shop?: string; billNo?: string | null; paidAmount?: number | null; total?: number | null; lines?: number; items?: Record<number, { qty?: number | null; rate?: number | null; amount?: number | null }> } | null; fromB?: boolean
+}
+export type ScanBill = { id: string; number: string; shop: string; total_paise: number }
+export function num(v: unknown): number | null
+export function cleanSlip(raw: unknown): Omit<ScanSlip, 'flags' | 'alt'>
+export function checkSlip(s: Omit<ScanSlip, 'flags' | 'alt'>): ScanFlag[]
+export function lineSum(s: Pick<ScanSlip, 'items'>): number | null
+export function nameScore(a: string, b: string): number
+export function mergeReadings(a: unknown[] | undefined, b: unknown[] | undefined): { slips: ScanSlip[]; notes: string[] }
+export function confidence(slip: Pick<ScanSlip, 'flags'>): 'ok' | 'check' | 'bad'
+export function matchBills<T extends ScanBill>(slips: Pick<ScanSlip, 'shop' | 'total'>[], bills: T[]): {
+  rows: { status: 'match' | 'amount' | 'missing' | 'unread'; bill: T | null }[]; extra: T[] }
