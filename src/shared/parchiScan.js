@@ -21,7 +21,7 @@ export function cleanSlip(raw) {
   })).filter((i) => i.item || i.qty !== null || i.amount !== null)
   const paid = String(raw?.paid ?? '').toLowerCase()
   return {
-    shop: text(raw?.shop, 80), items, total: num(raw?.total),
+    shop: text(raw?.shop, 80), shopRoman: text(raw?.shop_roman ?? raw?.shopRoman, 80) || null, items, total: num(raw?.total),
     paid: /^(paid|cash|upi|jama)/.test(paid) ? 'paid' : /^(unpaid|udhar|credit|baki|due)/.test(paid) ? 'unpaid' : /part/.test(paid) ? 'part' : null,
     billNo: text(raw?.bill_no ?? raw?.billNo, 20).replace(/[^0-9A-Za-z\-\/]/g, '') || null,
     date: /^\d{4}-\d{2}-\d{2}$/.test(String(raw?.date ?? '')) ? String(raw.date) : null,
@@ -69,6 +69,8 @@ const STOP = new Set(['kirana', 'store', 'stores', 'general', 'daily', 'needs', 
 const squash = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
 const toks = (s) => new Set(String(s ?? '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !STOP.has(w)))
 const bigrams = (s) => { const m = new Map(); for (let i = 0; i < s.length - 1; i++) { const g = s.slice(i, i + 2); m.set(g, (m.get(g) ?? 0) + 1) } return m }
+/** The shop name to compare with: the English-letter reading when the AI gave one (the bill book is in Hindi, the shop list in English). */
+const who = (s) => s.shopRoman || s.shop
 /** 0..1: how alike two shop names are (shared words, or letters when spelling differs: "Sao Kirana" / "Sahu Kirana"). */
 export function nameScore(a, b) {
   const sa = squash(a), sb = squash(b)
@@ -95,7 +97,7 @@ export function mergeReadings(a, b) {
     let best = -1, bs = 0
     B.forEach((t, j) => {
       if (used.has(j)) return
-      let sc = nameScore(s.shop, t.shop)
+      let sc = nameScore(who(s), who(t))
       if (s.billNo && t.billNo && s.billNo === t.billNo) sc += 1
       if (s.total !== null && t.total !== null && Math.abs(s.total - t.total) <= 1) sc += 0.5
       if (sc > bs) { bs = sc; best = j }
@@ -104,11 +106,14 @@ export function mergeReadings(a, b) {
     if (best < 0 || bs < 0.55) { flags.push({ code: 'one_reader', msg: 'Only one reader found this slip' }); return { ...s, flags, alt: null } }
     used.add(best)
     const t = B[best], alt = {}
-    if (nameScore(s.shop, t.shop) < 0.8) alt.shop = t.shop
+    if (nameScore(who(s), who(t)) < 0.7) alt.shop = who(t)
     if (s.total !== t.total) alt.total = t.total
     if (s.billNo !== t.billNo && (s.billNo || t.billNo)) { alt.billNo = t.billNo; flags.push({ code: 'readers_differ', msg: `Readers differ on the bill number (${s.billNo ?? '?'} / ${t.billNo ?? '?'})` }) }
     if (s.paidAmount !== t.paidAmount) alt.paidAmount = t.paidAmount
-    if (s.items.length !== t.items.length) { alt.lines = t.items.length; flags.push({ code: 'readers_lines', msg: `Readers found ${s.items.length} and ${t.items.length} lines` }) }
+    // same lines in a different order (a reader can scramble rows) is agreement, not a disagreement
+    const sig = (x) => x.items.map((i) => `${i.qty}|${i.rate}|${i.amount}`).sort().join(';')
+    const sameLines = s.items.length === t.items.length && sig(s) === sig(t)
+    if (sameLines) { /* agreed */ } else if (s.items.length !== t.items.length) { alt.lines = t.items.length; flags.push({ code: 'readers_lines', msg: `Readers found ${s.items.length} and ${t.items.length} lines` }) }
     else s.items.forEach((i, n) => {
       const j = t.items[n], d = {}
       if (i.qty !== j.qty) d.qty = j.qty
@@ -116,7 +121,7 @@ export function mergeReadings(a, b) {
       if (i.amount !== j.amount) d.amount = j.amount
       if (Object.keys(d).length) { alt.items = { ...(alt.items ?? {}), [n]: d }; flags.push({ code: 'readers_differ', line: n, msg: `Line ${n + 1}: readers differ (${Object.entries(d).map(([k, v]) => `${k} ${i[k] ?? '?'} / ${v ?? '?'}`).join(', ')})` }) }
     })
-    if (alt.shop || alt.total !== undefined) flags.push({ code: 'readers_differ', msg: `Readers differ${alt.shop ? ` on the shop (${s.shop} / ${alt.shop})` : ''}${alt.total !== undefined ? ` on the total (${s.total ?? '?'} / ${alt.total ?? '?'})` : ''}` })
+    if (alt.shop || alt.total !== undefined) flags.push({ code: 'readers_differ', msg: `Readers differ${alt.shop ? ` on the shop (${who(s)} / ${alt.shop})` : ''}${alt.total !== undefined ? ` on the total (${s.total ?? '?'} / ${alt.total ?? '?'})` : ''}` })
     return { ...s, flags, alt: Object.keys(alt).length ? alt : null }
   })
   B.forEach((t, j) => { if (!used.has(j)) { notes.push(`Reader B also found "${t.shop || '?'}" ${t.total ?? ''}, reader A did not`); out.push({ ...t, flags: [...checkSlip(t), { code: 'one_reader', msg: 'Only one reader found this slip' }], alt: null, fromB: true }) } })
@@ -139,7 +144,8 @@ export function matchBills(slips, bills) {
   const take = (b) => left.splice(left.indexOf(b), 1)
   const rows = slips.map((s) => {
     if (s.total === null) return { status: 'unread', bill: null }
-    const cands = left.map((b) => ({ b, n: nameScore(s.shop, b.shop) })).filter((x) => x.n >= 0.6).sort((x, y) => y.n - x.n)
+    // a shop picked from the list (shopId) is certain; otherwise the written name is compared with the bill's shop name
+    const cands = left.map((b) => ({ b, n: s.shopId && b.shop_id && s.shopId === b.shop_id ? 1 : nameScore(who(s), b.shop) })).filter((x) => x.n >= 0.6).sort((x, y) => y.n - x.n)
     const same = cands.find((x) => Math.abs(x.b.rupees - s.total) <= 1)
     if (same) { take(same.b); return { status: 'match', bill: same.b } }
     if (cands.length) { const c = cands[0].b; take(c); return { status: 'amount', bill: c } }

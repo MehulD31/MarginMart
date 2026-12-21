@@ -3,10 +3,10 @@ export interface ScanLine { item: string; qty: number | null; unit: string | nul
 export interface ScanFlag { code: string; line?: number; msg: string }
 export interface ScanSlip {
   billNo: string | null; date: string | null; paidAmount: number | null; balance: number | null
-  shop: string; items: ScanLine[]; total: number | null; paid: 'paid' | 'unpaid' | 'part' | null; note: string | null; doubt: string[]
+  shop: string; shopRoman: string | null; items: ScanLine[]; total: number | null; paid: 'paid' | 'unpaid' | 'part' | null; note: string | null; doubt: string[]
   flags: ScanFlag[]; alt?: { shop?: string; billNo?: string | null; paidAmount?: number | null; total?: number | null; lines?: number; items?: Record<number, { qty?: number | null; rate?: number | null; amount?: number | null }> } | null; fromB?: boolean
 }
-export type ScanBill = { id: string; number: string; shop: string; total_paise: number }
+export type ScanBill = { id: string; number: string; shop: string; total_paise: number; shop_id?: string | null }
 export function num(v: unknown): number | null
 export function cleanSlip(raw: unknown): Omit<ScanSlip, 'flags' | 'alt'>
 export function checkSlip(s: Omit<ScanSlip, 'flags' | 'alt'>): ScanFlag[]
@@ -14,7 +14,7 @@ export function lineSum(s: Pick<ScanSlip, 'items'>): number | null
 export function nameScore(a: string, b: string): number
 export function mergeReadings(a: unknown[] | undefined, b: unknown[] | undefined): { slips: ScanSlip[]; notes: string[] }
 export function confidence(slip: Pick<ScanSlip, 'flags'>): 'ok' | 'check' | 'bad'
-export function matchBills<T extends ScanBill>(slips: Pick<ScanSlip, 'shop' | 'total'>[], bills: T[]): {
+export function matchBills<T extends ScanBill>(slips: (Pick<ScanSlip, 'shop' | 'total'> & { shopRoman?: string | null; shopId?: string | null })[], bills: T[]): {
   rows: { status: 'match' | 'amount' | 'missing' | 'unread'; bill: T | null }[]; extra: T[] }
 export interface ReaderInfo { reader: 'a' | 'b'; ok: boolean; model?: string; ms?: number; status?: number; error?: string; tries: number }
 export function readPage(post: (reader: 'a' | 'b', image: string) => Promise<{ status: number; json: Record<string, unknown> & { data?: { slips?: unknown[]; unreadable?: unknown[]; page_total?: unknown }; model?: string; ms?: number; error?: string } }>, image: string,

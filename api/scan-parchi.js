@@ -1,6 +1,7 @@
 // Website "Scan parchis": POST { image: base64 jpeg, reader: 'a' | 'b' } -> ONE reader's reading of one page (free Gemini key).
 // Needs the caller's Supabase login (admin or manager). The AI key stays here; the browser only gets the result and nothing is saved here.
 // The browser calls it twice per page (reader a and reader b, with different models and wording) and merges the two answers with\n// src/shared/parchiScan.js (unit-tested), so one slow or busy model never fails a page: each call walks its own model list and the browser retries.
+import { scanSummaryText } from '../src/shared/parchiScanText.js'
 const env = new Proxy({}, { get: (_, k) => String(process.env[k] ?? '').trim() })
 
 async function caller(req) {
@@ -53,11 +54,25 @@ async function read(model, reader, image, timeoutMs) {
   }
 }
 
+/** After the manager saved a scan: read it back with HIS login (so only a real saved scan can be announced) and send the summary to the Telegram group. */
+async function notify(req, res, id) {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return res.status(400).json({ error: 'Bad id' })
+  const h = { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '')}` }
+  const get = (q) => fetch(`${env.SUPABASE_URL}/rest/v1/${q}`, { headers: h }).then((r) => (r.ok ? r.json() : []))
+  const [batch] = await get(`scan_batch?id=eq.${id}&select=*`)
+  if (!batch) return res.status(404).json({ error: 'Scan not found' })
+  const slips = await get(`scan_slip?batch_id=eq.${id}&select=status,shop_text,shop_roman,total_paise,bill_no,bill_number,bill_total_paise&order=page_no`)
+  const t = await fetch(`https://api.telegram.org/bot${env.KD_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: env.KD_CHAT_ID, text: scanSummaryText(batch, slips), disable_web_page_preview: true }) }).then((r) => r.json()).catch(() => null)
+  return res.status(200).json({ sent: !!t?.ok })
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' })
   try {
     if (!(await caller(req))) return res.status(401).json({ error: 'Login dobara karo (sirf admin/manager).' })
     const b = typeof req.body === 'string' ? JSON.parse(req.body) : req.body ?? {}
+    if (b.notify) return await notify(req, res, String(b.notify))
     const reader = b.reader === 'b' ? 'b' : 'a'
     const image = String(b.image ?? '').replace(/^data:image\/\w+;base64,/, '')
     if (image.length < 2000) return res.status(400).json({ error: 'Page ki photo nahi mili.' })

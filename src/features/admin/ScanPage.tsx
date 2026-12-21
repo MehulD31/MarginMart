@@ -1,0 +1,308 @@
+import { useMemo, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { Check, FileUp, Plus, ScanLine, Trash2, X, ZoomIn } from 'lucide-react'
+import { supabase } from '../../shared/api/supabase'
+import { must } from '../../shared/api/db'
+import { formatPaise } from '../../shared/money'
+import { errorMessage } from '../../shared/ui/errors'
+import { DateField } from '../../shared/ui/DateField'
+import { useConfirm } from '../../shared/ui/confirm'
+import { Alert, Empty, PageHeader, Sheet, Skeleton, type Msg } from '../../shared/ui/kit'
+import { checkSlip, confidence, matchBills, nameScore, num, readPage, type ReaderInfo, type ScanBill, type ScanSlip } from '../../shared/parchiScan.js'
+import { filesToPages, sha256 } from './scanFile'
+import { todayIST } from './opsData'
+import type { CounterBill } from './CounterSaleForm'
+
+// Scan parchis (owner, 21 Dec 2026): the manager uploads the day's bill-book PDF instead of sending it to the WhatsApp group. Each page is read twice by AI
+// (api/scan-parchi.js), every number is checked (src/shared/parchiScan.js), the manager fixes what is wrong, and the result is compared with the bills already
+// entered in the app. Saving only RECORDS the scan and sends a Telegram summary; it never creates a bill and never touches stock, khata or money.
+
+type Slip = ScanSlip & { key: string; page: number; shopId: string | null; reviewed: boolean; edited: boolean; removed: boolean }
+interface PageRead { n: number; image: string; state: 'wait' | 'reading' | 'done' | 'failed'; note?: string; readers?: ReaderInfo[]; unreadable: string[] }
+interface ShopRow { id: string; name: string; owner_name: string | null; locality: string | null; code: string | null }
+interface SavedBatch { id: string; day: string; file_name: string; slips: number; total_paise: number; matched: number; differ: number; missing: number; extra: number; edited: number; created_at: string }
+
+const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
+const rup = (n: number | null | undefined) => (n === null || n === undefined ? '' : String(n))
+const paise = (n: number | null) => (n === null ? null : Math.round(n * 100))
+
+async function post(reader: 'a' | 'b', image: string) {
+  const { data } = await supabase.auth.getSession()
+  const r = await fetch('/api/scan-parchi', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session?.access_token ?? ''}` },
+    body: JSON.stringify({ image: image.split(',')[1], reader }), signal: AbortSignal.timeout(80_000) })   // a stuck call becomes a retry, never a frozen page
+  return { status: r.status, json: await r.json().catch(() => ({})) }
+}
+
+/** A number box that keeps what is typed and only turns it into a number when you leave it. */
+function NumBox({ value, onCommit, label, wide }: { value: number | null; onCommit: (n: number | null) => void; label: string; wide?: boolean }) {
+  const [txt, setTxt] = useState<string | null>(null)
+  return <input inputMode="decimal" aria-label={label} style={{ width: wide ? 96 : 72, textAlign: 'right' }} value={txt ?? rup(value)}
+    onChange={(e) => setTxt(e.target.value)} onBlur={() => { if (txt !== null) { onCommit(num(txt)); setTxt(null) } }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+}
+
+/** "21/12/26" or "21-12-2026" -> 2026-12-21, else null. */
+const dmyToIso = (t: string) => {
+  const m = t.trim().match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2}|\d{4})$/)
+  if (!m) return null
+  const y = m[3].length === 2 ? `20${m[3]}` : m[3], mo = Number(m[2]), d = Number(m[1])
+  return mo >= 1 && mo <= 12 && d >= 1 && d <= 31 ? `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}` : null
+}
+/** A date box that keeps what is typed and turns it into a date when you leave it. */
+function DateBox({ value, onCommit }: { value: string | null; onCommit: (d: string | null) => void }) {
+  const [txt, setTxt] = useState<string | null>(null)
+  const shown = value ? `${value.slice(8, 10)}/${value.slice(5, 7)}/${value.slice(2, 4)}` : ''
+  return <input inputMode="numeric" aria-label="Date on the parchi" value={txt ?? shown} placeholder="dd/mm/yy" onChange={(e) => setTxt(e.target.value)}
+    onBlur={() => { if (txt !== null) { onCommit(dmyToIso(txt) ?? value); setTxt(null) } }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+}
+
+export default function ScanPage() {
+  const { t } = useTranslation()
+  const qc = useQueryClient()
+  const confirm = useConfirm()
+  const [day, setDay] = useState(todayIST())
+  const [file, setFile] = useState<{ name: string; hash: string } | null>(null)
+  const [pages, setPages] = useState<PageRead[]>([])
+  const [slips, setSlips] = useState<Slip[]>([])
+  const [busy, setBusy] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [msg, setMsg] = useState<Msg>(null)
+  const [zoom, setZoom] = useState<number | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+
+  const shopsQ = useQuery({ queryKey: ['scan-shops'], queryFn: () => must<ShopRow[]>(supabase.from('shop').select('id, name, owner_name, locality, code').order('name')) })
+  const shops = useMemo(() => shopsQ.data ?? [], [shopsQ.data])
+  const labels = useMemo(() => {
+    const dup = new Map<string, number>(); for (const s of shops) dup.set(s.name, (dup.get(s.name) ?? 0) + 1)
+    return new Map(shops.map((s) => [s.id, `${s.name}${s.locality ? ` · ${s.locality}` : ''}${(dup.get(s.name) ?? 0) > 1 ? ` · #${s.code ?? s.id.slice(0, 4)}` : ''}`]))
+  }, [shops])
+  const byLabel = useMemo(() => new Map(shops.map((s) => [(labels.get(s.id) ?? '').toLowerCase(), s])), [shops, labels])
+
+  const billsQ = useQuery({ queryKey: ['scan-bills', day], queryFn: () => must<CounterBill[] | null>(supabase.rpc('counter_sales', { p_from: day, p_to: day })).then((r) => r ?? []) })
+  const bills: ScanBill[] = useMemo(() => (billsQ.data ?? []).filter((b) => !b.voided).map((b) => ({ id: b.id, number: b.number, shop: b.shop, shop_id: b.shop_id, total_paise: b.total_paise })), [billsQ.data])
+  const histQ = useQuery({ queryKey: ['scan-history'], queryFn: () => must<SavedBatch[]>(supabase.from('scan_batch').select('*').order('created_at', { ascending: false }).limit(15)) })
+
+  const live = useMemo(() => slips.filter((s) => !s.removed), [slips])
+  const cross = useMemo(() => matchBills(live, bills), [live, bills])
+  /** A date on the paper that is not the chosen day (a misread digit, or an older slip in the pile): the manager must look. */
+  const dateOff = (s: Slip) => !!s.date && s.date !== day
+  const needCheck = live.filter((s) => (confidence(s) !== 'ok' || dateOff(s)) && !s.reviewed).length
+  const counts = useMemo(() => ({ match: cross.rows.filter((r) => r.status === 'match').length, amount: cross.rows.filter((r) => r.status === 'amount').length,
+    missing: cross.rows.filter((r) => r.status === 'missing' || r.status === 'unread').length }), [cross])
+  const total = live.reduce((a, s) => a + (s.total ?? 0), 0)
+
+  /** The shop from the list that the written name most likely is: only when clearly the best (so a wrong guess never passes quietly). */
+  const guess = (name: string) => {
+    const sc = shops.map((s) => ({ s, n: Math.max(nameScore(name, s.name), s.owner_name ? nameScore(name, `${s.name} ${s.owner_name}`) : 0) })).sort((a, b) => b.n - a.n)
+    return sc[0] && sc[0].n >= 0.8 && (!sc[1] || sc[0].n - sc[1].n >= 0.08) ? sc[0].s : null
+  }
+
+  const patch = (key: string, fn: (s: Slip) => Slip) => setSlips((l) => l.map((s) => {
+    if (s.key !== key) return s
+    const n = fn(s)
+    return { ...n, edited: true, flags: checkSlip(n), alt: n.alt }
+  }))
+  const setItem = (key: string, i: number, p: Partial<Slip['items'][number]>) => patch(key, (s) => ({ ...s, items: s.items.map((x, k) => (k === i ? { ...x, ...p, doubt: false } : x)) }))
+
+  /** Reads the pages two at a time (four AI calls at once is about what the free key allows); one page when retrying. */
+  async function readAll(list: PageRead[], only?: number) {
+    const todo = list.filter((p) => only === undefined || p.n === only)
+    let next = 0, done = 0
+    const worker = async () => {
+      for (let p = todo[next++]; p; p = todo[next++]) {
+        await readOne(p, list.length, () => ++done, todo.length)
+      }
+    }
+    await Promise.all([worker(), worker()])
+    setBusy(null)
+  }
+
+  async function readOne(p: PageRead, of: number, tick: () => number, count: number) {
+    {
+      setPages((ps) => ps.map((x) => (x.n === p.n ? { ...x, state: 'reading', note: undefined } : x)))
+      setBusy(`Reading page ${p.n} of ${of}…`)
+      try {
+        const r = await readPage(post, p.image, { onStatus: (m) => setBusy(`Page ${p.n} of ${of}: ${m}`) })
+        const mine: Slip[] = r.slips.map((s, i) => {
+          const g = s.shopRoman || s.shop ? guess(s.shopRoman || s.shop) : null
+          return { ...s, key: `${p.n}-${i}-${Date.now()}`, page: p.n, shopId: g?.id ?? null, shopRoman: g ? g.name : s.shopRoman, reviewed: false, edited: false, removed: false }
+        })
+        setSlips((l) => [...l.filter((x) => x.page !== p.n), ...mine].sort((a, b) => a.page - b.page))
+        setPages((ps) => ps.map((x) => (x.n === p.n ? { ...x, state: 'done', readers: r.readers, unreadable: r.unreadable, note: mine.length ? undefined : 'No bill found on this page' } : x)))
+      } catch (e) {
+        const login = e instanceof Error && e.message === 'LOGIN'
+        setPages((ps) => ps.map((x) => (x.n === p.n ? { ...x, state: 'failed', note: login ? 'Login again, then retry' : 'AI is busy right now. Tap Retry.' } : x)))
+      }
+      setBusy(`Read ${tick()} of ${count} pages…`)
+    }
+  }
+
+  async function start(files: File[]) {
+    if (!files.length) return
+    setMsg(null); setSlips([]); setPages([]); setBusy('Preparing pages…')
+    try {
+      const hashes = await Promise.all(files.map(async (f) => sha256(await f.arrayBuffer())))
+      const dup = await supabase.from('scan_batch').select('id, day').eq('file_hash', await sha256(new TextEncoder().encode(hashes.join('|')).buffer as ArrayBuffer)).maybeSingle()
+      if (dup.data) { setMsg({ kind: 'warn', text: `This file was already saved on ${dmy(dup.data.day)}.` }); setBusy(null); return }
+      const imgs = await filesToPages(files, (n) => setBusy(`Preparing page ${n}…`))
+      const list: PageRead[] = imgs.map((image, i) => ({ n: i + 1, image, state: 'wait', unreadable: [] }))
+      setFile({ name: files.map((f) => f.name).join(', ').slice(0, 190), hash: await sha256(new TextEncoder().encode(hashes.join('|')).buffer as ArrayBuffer) })
+      setPages(list)
+      await readAll(list)
+      setSlips((l) => {   // the day on the paper decides which bills it is compared with
+        const days = l.map((s) => s.date).filter((d): d is string => !!d)
+        const top = [...new Set(days)].sort((a, b) => days.filter((x) => x === b).length - days.filter((x) => x === a).length)[0]
+        if (top && top !== day) setDay(top)
+        return l
+      })
+    } catch (e) { setMsg({ kind: 'error', text: e instanceof Error ? e.message : errorMessage(t, e) }); setBusy(null) }
+    finally { if (input.current) input.current.value = '' }
+  }
+
+  async function save() {
+    if (!file) return
+    const warn = cross.rows.filter((r) => r.status !== 'match').length
+    if (!(await confirm({ title: `Save this scan (${live.length} parchi)?`, confirm: 'Save',
+      body: `₹${total.toLocaleString('en-IN')} on ${dmy(day)}. ${counts.match} match the app, ${counts.amount} have a different amount, ${counts.missing} have no bill in the app, ${cross.extra.length} app bills have no parchi.${warn ? ' The differences are saved so the owner can see them.' : ''} Saving does not create or change any bill.` }))) return
+    setSaving(true); setMsg(null)
+    try {
+      const folder = `${day}/${file.hash.slice(0, 12)}`
+      for (const p of pages) {
+        const blob = await (await fetch(p.image)).blob()
+        const up = await supabase.storage.from('scans').upload(`${folder}/p${p.n}.jpg`, blob, { contentType: 'image/jpeg', upsert: true })
+        if (up.error) throw new Error(`Could not store page ${p.n}: ${up.error.message}`)
+      }
+      const res = await must<{ id: string; repeat: boolean }>(supabase.rpc('scan_save', {
+        p_day: day, p_file_name: file.name, p_file_hash: file.hash, p_pages: pages.length, p_extra: cross.extra.map((b) => ({ id: b.id, number: b.number, shop: b.shop, total_paise: b.total_paise })),
+        p_slips: live.map((s, i) => { const r = cross.rows[i]; return { page: s.page, bill_no: s.billNo, date: s.date ?? day, shop: s.shop, shop_roman: s.shopRoman, shop_id: s.shopId, total_paise: paise(s.total),
+          paid_paise: paise(s.paidAmount), balance_paise: paise(s.balance), lines: s.items, status: r.status, bill_id: r.bill?.id ?? null, bill_number: r.bill?.number ?? null,
+          bill_total_paise: r.bill?.total_paise ?? null, edited: s.edited, reviewed: s.reviewed || confidence(s) === 'ok', flags: s.flags } }) }))
+      if (res.repeat) setMsg({ kind: 'warn', text: 'This file was already saved. Nothing changed.' })
+      else {
+        const { data } = await supabase.auth.getSession()
+        const n = await fetch('/api/scan-parchi', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session?.access_token ?? ''}` }, body: JSON.stringify({ notify: res.id }) })
+          .then((r) => r.json()).catch(() => null)
+        setMsg({ kind: 'success', text: `Saved. ${n?.sent ? 'Summary sent to the Telegram group.' : 'Telegram summary could not be sent.'}` })
+        setSlips([]); setPages([]); setFile(null)
+        void qc.invalidateQueries({ queryKey: ['scan-history'] })
+      }
+    } catch (e) { setMsg({ kind: 'error', text: e instanceof Error && !/^[A-Z_]+$/.test(e.message) ? e.message : errorMessage(t, e) }) }
+    finally { setSaving(false) }
+  }
+
+  const chip = (s: Slip, i: number) => {
+    const r = cross.rows[i]; const c = confidence(s)
+    return (<>
+      {s.reviewed || (c === 'ok' && !dateOff(s)) ? <span className="badge badge-green">{s.reviewed ? 'Checked' : 'Looks right'}</span> : <span className={`badge ${c === 'bad' ? 'badge-red' : 'badge-amber'}`}>{c === 'bad' ? 'Needs fixing' : 'Please check'}</span>}
+      {dateOff(s) && <span className="badge badge-amber">Date on paper: {dmy(s.date!)}</span>}
+      {r?.status === 'match' && <span className="badge badge-green">Matches bill {r.bill?.number}</span>}
+      {r?.status === 'amount' && <span className="badge badge-red">App bill {r.bill?.number} is {formatPaise(r.bill?.total_paise ?? 0)}</span>}
+      {r?.status === 'missing' && <span className="badge badge-red">No bill in app</span>}
+      {r?.status === 'unread' && <span className="badge badge-amber">Total not read</span>}
+    </>)
+  }
+
+  return (
+    <section className="stack-lg">
+      <PageHeader title="Scan parchis" sub="Upload the day's bill-book PDF (or photos). Every page is read by AI, you check it, and it is compared with the bills in the app. Nothing is created or changed." />
+      <Alert msg={msg} />
+      <div className="card row-between" style={{ gap: 12, flexWrap: 'wrap' }}>
+        <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <label className="field" style={{ width: 180 }}><span>Day of the parchis</span><DateField value={day} onChange={setDay} max={todayIST()} id="scan-day" testId="scan-day" /></label>
+        </div>
+        <label className="button primary" aria-disabled={!!busy}>
+          <FileUp size={16} aria-hidden="true" />{busy ? 'Working…' : 'Choose PDF or photos'}
+          <input ref={input} type="file" accept="application/pdf,image/*" multiple disabled={!!busy || saving} style={{ display: 'none' }} data-testid="scan-file"
+            onChange={(e) => void start([...(e.target.files ?? [])])} />
+        </label>
+      </div>
+      {busy && <div className="card" role="status"><ScanLine size={16} aria-hidden="true" /> {busy}</div>}
+
+      {pages.length > 0 && (
+        <div className="row-between" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+            <span className="badge badge-blue">{live.length} parchi · ₹{total.toLocaleString('en-IN')}</span>
+            <span className="badge badge-green">{counts.match} match</span>
+            {counts.amount > 0 && <span className="badge badge-red">{counts.amount} amount differs</span>}
+            {counts.missing > 0 && <span className="badge badge-red">{counts.missing} no bill in app</span>}
+            {cross.extra.length > 0 && <span className="badge badge-amber">{cross.extra.length} app bills with no parchi</span>}
+            {needCheck > 0 && <span className="badge badge-amber">{needCheck} to check</span>}
+          </div>
+          <div className="row" style={{ gap: 8 }}>
+            <button type="button" className="btn-sm" onClick={() => setSlips((l) => l.map((s) => (confidence(s) === 'ok' ? { ...s, reviewed: true } : s)))}>Mark clean ones checked</button>
+            <button type="button" className="primary" disabled={!!busy || saving || !live.length || needCheck > 0 || !file} onClick={() => void save()} data-testid="scan-save">
+              <Check size={16} aria-hidden="true" />{saving ? 'Saving…' : needCheck ? `Check ${needCheck} more` : 'Save scan'}</button>
+          </div>
+        </div>)}
+
+      {pages.filter((p) => p.state === 'failed').map((p) => (
+        <div key={p.n} className="alert alert-warn" role="status"><span>Page {p.n}: {p.note}</span>
+          <button type="button" className="btn-sm" onClick={() => void readAll(pages, p.n)} disabled={!!busy}>Retry</button></div>))}
+      {pages.filter((p) => p.state === 'done' && (p.note || p.unreadable.length)).map((p) => (
+        <div key={p.n} className="alert alert-warn" role="status"><span>Page {p.n}: {[p.note, ...p.unreadable].filter(Boolean).join(' · ')}</span></div>))}
+
+      <datalist id="scan-shops">{shops.map((s) => <option key={s.id} value={labels.get(s.id)} />)}</datalist>
+      {live.map((s, i) => (
+        <div key={s.key} className="card stack" style={{ gap: 10 }} data-testid="scan-slip">
+          <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}><b>Page {s.page}</b>{chip(s, i)}</div>
+            <button type="button" className="icon-btn" title="Show the page" aria-label="Show the page" onClick={() => setZoom(s.page)}><ZoomIn size={16} aria-hidden="true" /></button>
+          </div>
+          <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
+            <label className="field"><span>Shop {s.shop && <span className="hint">(paper: {s.shop})</span>}</span>
+              <input list="scan-shops" value={s.shopId ? (labels.get(s.shopId) ?? '') : (s.shopRoman ?? '')} placeholder="Type or pick the shop" data-testid="scan-shop"
+                onChange={(e) => { const hit = byLabel.get(e.target.value.toLowerCase()); patch(s.key, (x) => ({ ...x, shopId: hit?.id ?? null, shopRoman: hit ? hit.name : e.target.value })) }} /></label>
+            <label className="field"><span>Bill no.</span><input value={s.billNo ?? ''} onChange={(e) => patch(s.key, (x) => ({ ...x, billNo: e.target.value.slice(0, 12) || null }))} /></label>
+            <label className="field"><span>Date (dd/mm/yy)</span><DateBox value={s.date} onCommit={(d) => patch(s.key, (x) => ({ ...x, date: d }))} /></label>
+            <label className="field"><span>Total ₹</span><NumBox label="Total" wide value={s.total} onCommit={(n) => patch(s.key, (x) => ({ ...x, total: n }))} /></label>
+            <label className="field"><span>Paid ₹</span><NumBox label="Paid" wide value={s.paidAmount} onCommit={(n) => patch(s.key, (x) => ({ ...x, paidAmount: n }))} /></label>
+            <label className="field"><span>Balance ₹</span><NumBox label="Balance" wide value={s.balance} onCommit={(n) => patch(s.key, (x) => ({ ...x, balance: n }))} /></label>
+          </div>
+          <div className="table-wrap"><table className="dense" style={{ width: '100%' }}>
+            <thead><tr><th scope="col">Item</th><th scope="col" className="num">Qty</th><th scope="col" className="num">Rate</th><th scope="col" className="num">Amount</th><th scope="col" /></tr></thead>
+            <tbody>{s.items.map((it, k) => {
+              const bad = s.flags.some((f) => f.line === k)
+              return (<tr key={k} style={bad ? { background: '#fffbeb' } : undefined}>
+                <td><input aria-label="Item" value={it.item} style={{ minWidth: 110 }} onChange={(e) => setItem(s.key, k, { item: e.target.value })} /></td>
+                <td className="num"><NumBox label="Qty" value={it.qty} onCommit={(n) => setItem(s.key, k, { qty: n })} /></td>
+                <td className="num"><NumBox label="Rate" value={it.rate} onCommit={(n) => setItem(s.key, k, { rate: n })} /></td>
+                <td className="num"><NumBox label="Amount" wide value={it.amount} onCommit={(n) => setItem(s.key, k, { amount: n })} /></td>
+                <td className="actions"><button type="button" className="icon-btn" aria-label="Remove line" onClick={() => patch(s.key, (x) => ({ ...x, items: x.items.filter((_, j) => j !== k) }))}><Trash2 size={14} aria-hidden="true" /></button></td>
+              </tr>)
+            })}</tbody></table></div>
+          <button type="button" className="btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => patch(s.key, (x) => ({ ...x, items: [...x.items, { item: '', qty: null, unit: null, rate: null, amount: null, doubt: false }] }))}><Plus size={14} aria-hidden="true" /> Add line</button>
+          {s.flags.length > 0 && <ul className="cell-sub" style={{ margin: 0, paddingLeft: 18, color: 'var(--warn)' }}>{s.flags.map((f, k) => <li key={k}>{f.msg}</li>)}</ul>}
+          {s.alt && <p className="cell-sub" style={{ margin: 0 }}>The second reader saw: {[s.alt.shop && `shop ${s.alt.shop}`, s.alt.billNo !== undefined && `bill no ${s.alt.billNo ?? '?'}`, s.alt.total !== undefined && `total ${s.alt.total ?? '?'}`,
+            s.alt.lines !== undefined && `${s.alt.lines} lines`, ...Object.entries(s.alt.items ?? {}).map(([k, v]) => `line ${Number(k) + 1}: ${Object.entries(v).map(([a, b]) => `${a} ${b ?? '?'}`).join(', ')}`)].filter(Boolean).join(' · ')}</p>}
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className={s.reviewed ? 'btn-sm' : 'btn-sm primary'} onClick={() => setSlips((l) => l.map((x) => (x.key === s.key ? { ...x, reviewed: !x.reviewed } : x)))} data-testid="scan-checked">
+              <Check size={14} aria-hidden="true" /> {s.reviewed ? 'Checked (tap to undo)' : 'I checked this'}</button>
+            <button type="button" className="btn-sm" onClick={() => setSlips((l) => l.map((x) => (x.key === s.key ? { ...x, removed: true } : x)))}><X size={14} aria-hidden="true" /> Not a parchi / remove</button>
+          </div>
+        </div>))}
+
+      {pages.length > 0 && cross.extra.length > 0 && (
+        <div className="card stack" style={{ gap: 6 }}>
+          <b>Bills in the app on {dmy(day)} with no parchi in this scan</b>
+          {cross.extra.map((b) => <div key={b.id} className="row-between"><span>{b.number} · {b.shop}</span><b>{formatPaise(b.total_paise)}</b></div>)}
+        </div>)}
+      {pages.length === 0 && !busy && (billsQ.isLoading || histQ.isLoading ? <Skeleton rows={2} /> : !(histQ.data ?? []).length
+        ? <Empty icon={<ScanLine size={24} />} title="No scans yet">Choose the day's PDF above to start.</Empty> : null)}
+
+      {pages.length === 0 && (histQ.data ?? []).length > 0 && (
+        <div className="card stack" style={{ gap: 6 }}>
+          <b>Earlier scans</b>
+          {(histQ.data ?? []).map((h) => (
+            <div key={h.id} className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <span>{dmy(h.day)} · {h.slips} parchi · {formatPaise(h.total_paise)}</span>
+              <span className="row" style={{ gap: 6 }}><span className="badge badge-green">{h.matched} match</span>
+                {h.differ + h.missing > 0 && <span className="badge badge-red">{h.differ + h.missing} differ</span>}{h.extra > 0 && <span className="badge badge-amber">{h.extra} no parchi</span>}</span>
+            </div>))}
+        </div>)}
+
+      <Sheet open={zoom !== null} title={`Page ${zoom ?? ''}`} onClose={() => setZoom(null)} wide>
+        {zoom !== null && pages[zoom - 1] && <img src={pages[zoom - 1].image} alt={`Parchi page ${zoom}`} style={{ width: '100%', height: 'auto', borderRadius: 8 }} />}
+      </Sheet>
+    </section>
+  )
+}

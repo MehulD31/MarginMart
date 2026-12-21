@@ -68,7 +68,7 @@
     "dashboard": "Today",
     "orders": "Orders",
     "loading": "Loading",
-    "khata": "Khata", "cheques": "Cheques", "bank": "Bank statement", "gstBills": "GST bills",
+    "khata": "Khata", "cheques": "Cheques", "bank": "Bank statement", "scan": "Scan parchis", "gstBills": "GST bills",
     "closing": "End of day",
     "audit": "Change history",
     "inventory": "Inventory",

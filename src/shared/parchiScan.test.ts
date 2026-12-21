@@ -140,3 +140,40 @@ describe('one page, two readers, retries', () => {
     expect(r.readers[0].ok).toBe(false)
   })
 })
+describe('the same lines in another order', () => {
+  const lines = [{ item: 'HOO', qty: 1, rate: 530, amount: 530 }, { item: 'Kashar', qty: 1, rate: 530, amount: 530 }, { item: 'Sting', qty: 4, rate: 262, amount: 1048 }]
+  const mk = (items: typeof lines) => ({ shop: 'x', shop_roman: 'Ashish Daily Needs', total: 2108, items })
+  it('is not a disagreement (page 5 of the real sample)', () => {
+    const { slips } = mergeReadings([mk(lines)], [mk([lines[2], lines[1], lines[0]])])
+    expect(slips[0].flags).toEqual([])
+    expect(slips[0].alt).toBeNull()
+  })
+  it('a really different number still is', () => {
+    const { slips } = mergeReadings([mk(lines)], [mk([lines[0], lines[1], { ...lines[2], qty: 1, amount: 262 }])])
+    expect(slips[0].flags.map((f) => f.code)).toContain('readers_differ')
+  })
+})
+
+describe('Hindi shop names (the bill book is Hindi, the shop list is English)', () => {
+  const hi = (extra = {}) => ({ shop: 'दुबे पान', shop_roman: 'Dubey Pan', total: 1440, items: [{ item: 'Soda', qty: 4, rate: 360, amount: 1440 }], ...extra })
+  it('compares the English reading, so a different Hindi spelling is not a disagreement', () => {
+    const { slips } = mergeReadings([hi()], [hi({ shop: 'दुबे पान भंडार', shop_roman: 'Dubey Paan' })])
+    expect(slips[0].flags).toEqual([])
+    expect(slips[0].shop).toBe('दुबे पान')
+  })
+  it('flags it when the two English readings are different shops', () => {
+    const { slips } = mergeReadings([hi()], [hi({ shop_roman: 'Sharma Kirana' })])
+    expect(slips[0].alt).toMatchObject({ shop: 'Sharma Kirana' })
+  })
+  it('matches the slip to the app bill by the English reading', () => {
+    const { rows } = matchBills([{ ...cleanSlip(hi()), total: 1440 }], [{ id: 'b', number: 'KD-1', shop: 'Dubey Paan', total_paise: 144000 }])
+    expect(rows[0].status).toBe('match')
+  })
+})
+describe('a shop picked from the list is certain', () => {
+  it('matches the bill by shop id even when the written name looks nothing like it', () => {
+    const { rows } = matchBills([{ shop: 'x', shopRoman: 'Dube Paan', shopId: 's-1', total: 1755 }],
+      [{ id: 'b', number: 'KD-9', shop: 'Dubey Pan Bhandar Camp 2', shop_id: 's-1', total_paise: 175500 }, { id: 'c', number: 'KD-10', shop: 'Dube Paan', shop_id: 's-2', total_paise: 175500 }])
+    expect(rows[0].bill?.number).toBe('KD-9')
+  })
+})
