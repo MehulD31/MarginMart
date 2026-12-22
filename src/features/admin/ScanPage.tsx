@@ -43,7 +43,8 @@ async function post(reader: 'a' | 'b', image: string) {
 function NumBox({ value, onCommit, label, wide }: { value: number | null; onCommit: (n: number | null) => void; label: string; wide?: boolean }) {
   const [txt, setTxt] = useState<string | null>(null)
   return <input inputMode="decimal" aria-label={label} style={{ width: wide ? 96 : 72, textAlign: 'right' }} value={txt ?? rup(value)}
-    onChange={(e) => setTxt(e.target.value)} onBlur={() => { if (txt !== null) { onCommit(num(txt)); setTxt(null) } }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+    onChange={(e) => { setTxt(e.target.value); onCommit(num(e.target.value)) }}   // the totals above follow every keystroke
+    onBlur={() => setTxt(null)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
 }
 
 /** "21/12/26" or "21-12-2026" -> 2026-12-21, else null. */
@@ -332,16 +333,15 @@ export default function ScanPage() {
               <Check size={16} aria-hidden="true" />{saving ? 'Saving…' : needCheck ? `Check ${needCheck} more` : 'Save scan'}</button>
             <button type="button" className="danger" disabled={saving} onClick={() => void discard()} data-testid="scan-discard"><Trash2 size={16} aria-hidden="true" /> Delete this PDF</button>
           </div>
+          {live.length > 0 && <div className="row" style={{ gap: 14, flexWrap: 'wrap', flexBasis: '100%', fontSize: '0.9rem' }} data-testid="scan-pay" title="A bill with nothing written about payment counts as cash. Change How paid on a bill if that is wrong.">
+            <span>Cash <b data-testid="scan-cash">₹{pay.cash.toLocaleString('en-IN')}</b> <span className="cell-sub">({pay.bills.cash})</span></span>
+            <span>Online <b data-testid="scan-online">₹{pay.online.toLocaleString('en-IN')}</b> <span className="cell-sub">({pay.bills.online})</span></span>
+            <span>Baki <b data-testid="scan-credit">₹{pay.credit.toLocaleString('en-IN')}</b> <span className="cell-sub">({pay.bills.credit})</span></span>
+            <span>All <b>₹{total.toLocaleString('en-IN')}</b></span>
+          </div>}
         </div>)}
 
-      {pages.length > 0 && live.length > 0 && (
-        <div className="card row-between" style={{ gap: 12, flexWrap: 'wrap' }} data-testid="scan-pay">
-          <div><div className="cell-sub">Cash</div><b data-testid="scan-cash">₹{pay.cash.toLocaleString('en-IN')}</b> <span className="cell-sub">{pay.bills.cash} bills</span></div>
-          <div><div className="cell-sub">Online</div><b>₹{pay.online.toLocaleString('en-IN')}</b> <span className="cell-sub">{pay.bills.online} bills</span></div>
-          <div><div className="cell-sub">Baki (credit)</div><b>₹{pay.credit.toLocaleString('en-IN')}</b> <span className="cell-sub">{pay.bills.credit} bills</span></div>
-          <div><div className="cell-sub">All parchis</div><b>₹{total.toLocaleString('en-IN')}</b></div>
-          <div className="cell-sub" style={{ flexBasis: '100%' }}>A bill with nothing written about payment counts as cash. Change "How paid" on a bill if that is wrong.</div>
-        </div>)}
+
 
       {pages.filter((p) => p.state === 'failed').map((p) => (
         <div key={p.n} className="alert alert-warn" role="status"><span>Page {p.n}: {p.note}</span>
