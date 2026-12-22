@@ -75,16 +75,25 @@ function DateBox({ value, onCommit }: { value: string | null; onCommit: (d: stri
 }
 
 /** Search box with a real drop-down of the shop list: shows the best matches for what is written on the paper, narrows as you type, tap one to link it. */
-function ShopPick({ shops, labels, valueId, text, paper, onPick, onText }: { shops: ShopRow[]; labels: Map<string, string>; valueId: string | null; text: string; paper: string
-  onPick: (id: string) => void; onText: (t: string) => void }) {
+/** Search box with a real drop-down of the shop list: the shops the truck stopped near come first (in the parchi's stop window, then the rest of
+ *  the day's stops), each with the time, then the rest of the list by name. Narrows as you type; tap one to link it. */
+function ShopPick({ shops, labels, valueId, text, paper, onPick, onText, stops }: { shops: ShopRow[]; labels: Map<string, string>; valueId: string | null; text: string; paper: string
+  onPick: (id: string) => void; onText: (t: string) => void
+  /** shop id -> when the truck was nearest it that day, and whether that is between this parchi's neighbours */
+  stops?: Map<string, { at: string; near: boolean }> }) {
   const [q, setQ] = useState<string | null>(null)   // null = showing the linked shop / written name, not searching
   const [open, setOpen] = useState(false)
   const terms = (q ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+  const rank = (id: string) => { const v = stops?.get(id); return v ? (v.near ? 0 : 1) : 2 }
   const hits = shops
-    .map((s) => ({ s, hay: `${s.name} ${s.owner_name ?? ''} ${s.locality ?? ''} ${s.phone ?? ''} ${s.code ?? ''}`.toLowerCase(), n: nameScore(paper || text, s.name) }))
+    .map((s) => ({ s, hay: `${s.name} ${s.owner_name ?? ''} ${s.locality ?? ''} ${s.phone ?? ''} ${s.code ?? ''}`.toLowerCase(), n: nameScore(paper || text, s.name), r: rank(s.id) }))
     .filter((x) => terms.every((t) => x.hay.includes(t)))
-    .sort((a, b) => (terms.length ? Number(b.s.name.toLowerCase().startsWith(terms[0])) - Number(a.s.name.toLowerCase().startsWith(terms[0])) : 0) || b.n - a.n || a.s.name.localeCompare(b.s.name))
-    .slice(0, 8)
+    .sort((a, b) => {
+      const inName = (x: ShopRow) => (terms.length ? Number(x.name.toLowerCase().startsWith(terms[0])) * 2 + Number(terms.every((t) => x.name.toLowerCase().includes(t))) : 0)
+      return a.r - b.r || inName(b.s) - inName(a.s) || b.n - a.n || a.s.name.localeCompare(b.s.name)   // shop name before owner / area matches
+    })
+    .slice(0, 12)
+  const hm = (t: string) => new Date(t).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' })
   const pick = (id: string) => { onPick(id); setQ(null); setOpen(false) }
   return (
     <div style={{ position: 'relative' }}>
@@ -94,19 +103,23 @@ function ShopPick({ shops, labels, valueId, text, paper, onPick, onText }: { sho
         onChange={(e) => { setQ(e.target.value); setOpen(true); onText(e.target.value) }}
         onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) { e.preventDefault(); pick(hits[0].s.id) } if (e.key === 'Escape') setOpen(false) }} />
       {open && (
-        <ul role="listbox" data-testid="scan-shop-list" className="plain-list" style={{ position: 'absolute', zIndex: 30, left: 0, right: 0, top: '100%', margin: '2px 0 0', padding: 4, background: 'var(--surface)',
-          border: '1px solid var(--line)', borderRadius: 10, boxShadow: '0 6px 20px rgb(0 0 0 / 0.12)', maxHeight: 280, overflowY: 'auto' }}>
-          {hits.length ? hits.map(({ s }) => (
+        <ul role="listbox" data-testid="scan-shop-list" className="plain-list" style={{ position: 'absolute', zIndex: 30, left: 0, top: '100%', margin: '2px 0 0', padding: 4, background: 'var(--surface)',
+          width: 'min(380px, 86vw)', border: '1px solid var(--line)', borderRadius: 10, boxShadow: '0 6px 20px rgb(0 0 0 / 0.12)', maxHeight: 340, overflowY: 'auto', overflowX: 'hidden' }}>
+          {hits.length ? hits.map(({ s, r }, k) => (
             <li key={s.id} role="option" aria-selected={s.id === valueId}>
-              <button type="button" className="btn-sm ghost" style={{ width: '100%', textAlign: 'left', justifyContent: 'flex-start', whiteSpace: 'normal' }}
+              {k === 0 && r < 2 && <div className="cell-sub" style={{ padding: '4px 8px', fontWeight: 600 }}>Truck stopped near</div>}
+              {k > 0 && r === 2 && hits[k - 1].r < 2 && <div className="cell-sub" style={{ padding: '6px 8px 2px', fontWeight: 600, borderTop: '1px solid var(--line)' }}>Other shops</div>}
+              <button type="button" className="btn-sm ghost" data-testid={r < 2 ? 'scan-shop-stop' : undefined}
+                style={{ width: '100%', textAlign: 'left', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, whiteSpace: 'normal', height: 'auto', padding: '6px 8px' }}
                 onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s.id)}>
-                <b>{s.name}</b>{(s.owner_name || s.locality || s.phone) && <span className="cell-sub"> · {[s.owner_name, s.locality, s.phone].filter(Boolean).join(' · ')}</span>}
+                <span className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}><b>{s.name}</b>
+                  {r < 2 && <span className={`badge ${r === 0 ? 'badge-green' : 'badge-blue'}`}>📍 {hm(stops!.get(s.id)!.at)}</span>}</span>
+                {(s.owner_name || s.locality || s.phone) && <span className="cell-sub">{[s.locality, s.owner_name, s.phone].filter(Boolean).join(' · ')}</span>}
               </button></li>))
             : <li className="cell-sub" style={{ padding: 8 }}>No shop matches. Use "Add as new shop" below.</li>}
         </ul>)}
     </div>)
-}
-/** Second pass after the shop-name match (owner, 22 Dec 2026): a parchi whose shop name did not match (misread, blank, or entered under another
+}/** Second pass after the shop-name match (owner, 22 Dec 2026): a parchi whose shop name did not match (misread, blank, or entered under another
  *  name) still matches an unmatched app bill with the same amount. On one truck the parchis and its bills run in the same order, so several bills
  *  with that amount are taken in order; without a vehicle only a single bill with that amount counts. Without this, Save would make the bill twice. */
 function byAmount<B extends ScanBill>(slips: { total: number | null }[], pool: B[], c: { rows: { status: 'match' | 'amount' | 'missing' | 'unread'; bill: B | null }[]; extra: B[] }, ordered: boolean) {
@@ -225,6 +238,13 @@ export default function ScanPage() {
   }
   const routeQ = useQuery({ queryKey: ['scan-route', vehicle, day], enabled: !!vehicle && !!vehiclesQ.data && shopsQ.isSuccess, queryFn: () => loadRoute(vehicle, day), staleTime: 5 * 60_000 })
   const route = useMemo(() => (vehicle ? routeQ.data ?? [] : []), [vehicle, routeQ.data])
+  /** For the shop drop-down of parchi i: every shop the truck stopped near that day, marked "near" when between this parchi's neighbours. */
+  const stopsFor = (i: number) => {
+    if (!route.length) return undefined
+    const others = live.map((x, k) => (k === i ? { ...x, shopId: null } : x))
+    const win = new Set(windowOf(others, i, route).map((v) => v.shopId))
+    return new Map(route.map((v) => [v.shopId, { at: v.at, near: win.has(v.shopId) }]))
+  }
   const slipsRef = useRef<Slip[]>([])
   useEffect(() => { slipsRef.current = slips }, [slips])
   /** Links the parchis the names alone could not, from the truck's stops (applyRoute). Never changes a shop the manager picked. */
@@ -598,7 +618,7 @@ export default function ScanPage() {
           </div>
           <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
             <label className="field"><span>Shop {s.shop && <span className="hint">(paper: {s.shop})</span>}</span>
-              <ShopPick shops={shops} labels={labels} valueId={s.shopId} text={s.shopRoman ?? ''} paper={s.shopRoman || s.shop} onPick={(id) => linkShop(s, id)} onText={(t) => patch(s.key, (x) => ({ ...x, shopId: null, shopRoman: t, manualShop: true, routeHit: false }))} />
+              <ShopPick shops={shops} labels={labels} valueId={s.shopId} text={s.shopRoman ?? ''} paper={s.shopRoman || s.shop} onPick={(id) => linkShop(s, id)} stops={stopsFor(i)} onText={(t) => patch(s.key, (x) => ({ ...x, shopId: null, shopRoman: t, manualShop: true, routeHit: false }))} />
               {s.shopId ? <span className="badge badge-green" data-testid="scan-linked" style={{ alignSelf: 'flex-start' }}><Link2 size={12} aria-hidden="true" /> {s.routeHit ? 'Linked from the truck route' : 'Linked to a shop in the app'}</span>
                 : <span className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}><span className="badge badge-amber" data-testid="scan-unlinked">Not linked: pick from the list</span>
                   <button type="button" className="btn-sm" onClick={() => setNewShopFor(s.key)}><Store size={14} aria-hidden="true" /> Add as new shop</button></span>}
