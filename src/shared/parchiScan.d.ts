@@ -25,3 +25,4 @@ export function rateFlags(slip: Pick<ScanSlip, 'items'>, usual: Map<string, { ra
 export type PaySplit = { mode: 'cash' | 'online' | 'credit'; cash: number; online: number; credit: number }
 export function paySplit(s: Pick<ScanSlip, 'total' | 'paidAmount' | 'balance' | 'paid' | 'payment'>): PaySplit
 export function dayPay(slips: Pick<ScanSlip, 'total' | 'paidAmount' | 'balance' | 'paid' | 'payment'>[]): { cash: number; online: number; credit: number; bills: { cash: number; online: number; credit: number } }
+export function paidBal(total: number | null, paid: number | null, balance: number | null): { paidAmount: number | null; balance: number | null }

@@ -24,7 +24,7 @@ Rules, follow exactly:
 3. Struck-through text is cancelled: leave it out. Printed text of the form (KD FOODS, address, GSTIN, column names) is never data.
 4. "bill_no" is the red number printed at "No."; "date" is the handwritten date as YYYY-MM-DD (day/month/year, year 20xx), null if unreadable.
 5. "shop" is exactly what is written after "Shri" (keep Hindi as written, add the Roman-letter reading in "shop_roman").
-6. "total" is the number written on the Total line (no commas), null if empty. "paid_amount" is the number written on the Paid line, "balance" the number written on the Bal. line; if Bal. holds a word (baki, udhar, paid, nil) put the word in "balance_text" and leave "balance" null; empty lines are null.
+6. "total" is the number written on the Total line (no commas), null if empty. "paid_amount" is the number written on the Paid line, "balance" the number written on the Bal. line; if Bal. holds a word (baki, udhar, paid, nil) put the word in "balance_text" and leave "balance" null; empty lines are null. The writer sometimes uses these three boxes as scratch addition when a line is added after the total: Total 530, then "+280" in Paid, a line, then 810 in Bal. means the bill is 810 (530 + 280), nobody paid 280. In that case "total" is the final sum (810) and "paid_amount" and "balance" are null.
 7. "paid": "paid" or "unpaid" only if the slip says so (paid, cash, UPI, jama / baki, udhar, credit); otherwise null.
 8. "item": the Description as written (Roman letters if it is Hindi, e.g. "Sting"), "unit" only if written (peti, case, pcs, kg).
 9. If the page holds several bills, return one slip each, top to bottom. Do not merge or split shops.

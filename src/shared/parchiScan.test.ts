@@ -214,8 +214,8 @@ describe('how much was cash, credit and online (21 Dec 2026)', () => {
     expect(paySplit(cleanSlip({ total: 1000, balance: 400, paid_amount: 600 }))).toMatchObject({ mode: 'credit', cash: 600, credit: 400 })
     expect(paySplit(cleanSlip({ total: 1185, payment: 'online', paid_amount: 1175 }))).toMatchObject({ mode: 'online', online: 1175 })
   })
-  it('bill 629 (Paid 280, Bal 810, total 810) is partly credit, so the manager is shown it', () => {
-    expect(paySplit(cleanSlip({ total: 810, paid_amount: 280, balance: 810 }))).toMatchObject({ mode: 'credit', cash: 280, credit: 530 })
+  it('bill 629 (Paid 280, Bal 810, total 810) is a scratch addition, not a payment: full cash (owner, 22 Dec)', () => {
+    expect(paySplit(cleanSlip({ total: 810, paid_amount: 280, balance: 810 }))).toMatchObject({ mode: 'cash', cash: 810, credit: 0 })
   })
   it('readers that disagree on online are flagged, and the lines total is offered when a total does not add up', () => {
     const a = { shop_roman: 'X', total: 530, payment: 'online', items: [{ item: 'a', qty: 1, rate: 530, amount: 530 }] }

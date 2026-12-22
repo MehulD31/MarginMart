@@ -25,13 +25,26 @@ export function cleanSlip(raw) {
     paid: /^(paid|cash|upi|jama)/.test(paid) ? 'paid' : /^(unpaid|udhar|credit|baki|due)/.test(paid) ? 'unpaid' : /part/.test(paid) ? 'part' : null,
     billNo: text(raw?.bill_no ?? raw?.billNo, 20).replace(/[^0-9A-Za-z\-\/]/g, '') || null,
     // how it was paid, as written on the bill: 'online' (the word online / UPI / QR is on the bill), 'credit' (baki / udhar / a balance), 'cash'; null = nothing written
-    payment: ['cash', 'online', 'credit'].includes(String(raw?.payment ?? '').toLowerCase()) ? String(raw.payment).toLowerCase() : null,
+    payment: (() => {
+      const p = ['cash', 'online', 'credit'].includes(String(raw?.payment ?? '').toLowerCase()) ? String(raw.payment).toLowerCase() : null
+      // "credit" that came only from odd Paid/Bal. numbers (scratch addition, see paidBal) is not credit; a written word (baki, udhar) still is
+      const b = num(raw?.balance), pb = paidBal(num(raw?.total), num(raw?.paid_amount ?? raw?.paidAmount), b)
+      return p === 'credit' && b !== null && b > 0 && pb.balance === null && !/^(unpaid|udhar|credit|baki|due)/.test(String(raw?.paid ?? '').toLowerCase()) && !String(raw?.balance_text ?? '').trim() ? null : p
+    })(),
     date: /^\d{4}-\d{2}-\d{2}$/.test(String(raw?.date ?? '')) ? String(raw.date) : null,
-    paidAmount: num(raw?.paid_amount ?? raw?.paidAmount), balance: num(raw?.balance),
+    ...paidBal(num(raw?.total), num(raw?.paid_amount ?? raw?.paidAmount), num(raw?.balance)),
     note: text(raw?.note, 160) || null, doubt: Array.isArray(raw?.doubt) ? raw.doubt.map((d) => text(d, 60)).filter(Boolean).slice(0, 6) : [],
   }
 }
 
+/** What the Paid and Bal. boxes really say. A real part payment adds up (paid + balance = total) and a fully unpaid bill has Bal. = total with Paid empty.
+ *  Anything else is the writer's scratch addition (bill 629: Total 530, "+280" in Paid, 810 in Bal. = the new total), not a payment: both are dropped, so the bill is full paid. */
+export function paidBal(total, paid, balance) {
+  if (balance === null || !(balance > 0) || total === null) return { paidAmount: paid, balance }
+  const none = paid === null || paid === 0
+  const ok = none ? Math.abs(balance - total) <= 1 : Math.abs(paid + balance - total) <= 1
+  return ok ? { paidAmount: paid, balance } : { paidAmount: null, balance: null }
+}
 /** Arithmetic and completeness checks on one slip. Each flag: { code, line?, msg }. Rupee rounding on paper is normal, so line math allows ₹1. */
 export function checkSlip(s) {
   const f = []

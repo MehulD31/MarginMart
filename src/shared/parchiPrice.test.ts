@@ -27,7 +27,7 @@ describe('what the manager writes -> price-list rows', () => {
   })
   it('an item nobody can place gets no candidates', () => {
     expect(candidates('100 (Mix)', CAT)).toEqual([])
-    expect(candidates('टेंड्रा पेज', CAT)).toEqual([])
+    expect(candidates('टेंड्रा पेज', CAT).every((c) => /tetra/i.test(c.label))).toBe(true)   // a misread Tetra pack (owner, 22 Dec: it is Slice Tetra)
     expect(candidates('', CAT)).toEqual([])
   })
 })

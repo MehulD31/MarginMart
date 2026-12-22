@@ -16,7 +16,7 @@ const RULES = [
   [/ni?m?bo+[sz]?|nimbu|नींबू|निम्बू|निबू/i, (l) => has(l, /nimbooz/)],
   [/soda|सोडा/i, (l) => has(l, /soda/)],
   [/\bcan\b|केन/i, (l) => has(l, /\bcan\b/)],
-  [/tetra|tatra|टेट्रा|टेट्र|पेक|पैक/i, (l) => has(l, /tetra/)],
+  [/tetra|tatra|टेंड|टेन्ड|टेड्|टेट्रा|टेट्र|पेक|पैक/i, (l) => has(l, /tetra/)],
   [/cream\s?bell|creambell|क्रीम\s?बेल|क्रीमबेल/i, (l) => has(l, /creambell/)],
   [/pepsi|पेप्सी/i, (l) => has(l, /pepsi/)], [/7\s?up|सेवन/i, (l) => has(l, /7up/)], [/mirinda|मिरिंडा/i, (l) => has(l, /mirinda/)],
   [/dew|ड्यू/i, (l) => has(l, /dew/)], [/slice|स्लाइस/i, (l) => has(l, /slice/)], [/gatorade|गेटोरेड/i, (l) => has(l, /gatorade/)],
