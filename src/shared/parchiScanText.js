@@ -6,7 +6,7 @@ const more = (n, shown) => (n > shown ? `\n  ...aur ${n - shown}` : '')
 
 /** batch: scan_batch row; slips: scan_slip rows. Lists show at most 8 each. */
 export function scanSummaryText(batch, slips) {
-  const L = [`📄 Parchi scan, ${day(batch.day)}`]
+  const L = [`📄 Parchi scan, ${batch.vehicle ? `${batch.vehicle}, ` : ''}${day(batch.day)}`]
   L.push(`${batch.slips} parchi (${batch.pages} page), kul ${rs(batch.total_paise)}${batch.edited ? `, manager ne ${batch.edited} jagah sudhaar kiya` : ''}`)
   const differ = slips.filter((s) => s.status === 'amount'), missing = slips.filter((s) => s.status === 'missing'), unread = slips.filter((s) => s.status === 'unread')
   const extra = Array.isArray(batch.extra_bills) ? batch.extra_bills : []

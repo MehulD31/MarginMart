@@ -26,7 +26,7 @@ import type { CounterBill } from './CounterSaleForm'
 type Slip = ScanSlip & { key: string; page: number; shopId: string | null; reviewed: boolean; edited: boolean; removed: boolean; okPrice: number[]; entered?: string; paper?: string }
 interface PageRead { n: number; image: string; state: 'wait' | 'reading' | 'done' | 'failed'; note?: string; readers?: ReaderInfo[]; unreadable: string[] }
 interface ShopRow { id: string; name: string; owner_name: string | null; locality: string | null; code: string | null; phone: string | null }
-interface SavedBatch { id: string; day: string; file_name: string; slips: number; total_paise: number; matched: number; differ: number; missing: number; extra: number; edited: number; created_at: string; file_hash: string; pages: number }
+interface SavedBatch { id: string; day: string; file_name: string; slips: number; total_paise: number; matched: number; differ: number; missing: number; extra: number; edited: number; created_at: string; file_hash: string; pages: number; vehicle: string | null }
 
 const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
 const rup = (n: number | null | undefined) => (n === null || n === undefined ? '' : String(n))
@@ -66,6 +66,7 @@ export default function ScanPage() {
   const qc = useQueryClient()
   const confirm = useConfirm()
   const [day, setDay] = useState(todayIST())
+  const [vehicle, setVehicle] = useState('')   // which vehicle's bill book this PDF is: '' = none (counter)
   const [file, setFile] = useState<{ name: string; hash: string } | null>(null)
   const [pages, setPages] = useState<PageRead[]>([])
   const [slips, setSlips] = useState<Slip[]>([])
@@ -209,7 +210,7 @@ export default function ScanPage() {
   async function save() {
     if (!file) return
     const warn = cross.rows.filter((r) => r.status !== 'match').length
-    if (!(await confirm({ title: `Save this scan (${live.length} parchi)?`, confirm: 'Save',
+    if (!(await confirm({ title: `Save this scan${vehicle ? ` of ${vehicle}` : ''} (${live.length} parchi)?`, confirm: 'Save',
       body: `₹${total.toLocaleString('en-IN')} on ${dmy(day)}. ${counts.match} match the app, ${counts.amount} have a different amount, ${counts.missing} have no bill in the app, ${cross.extra.length} app bills have no parchi.${warn ? ' The differences are saved so the owner can see them.' : ''} Saving does not create or change any bill.` }))) return
     setSaving(true); setMsg(null)
     try {
@@ -220,7 +221,7 @@ export default function ScanPage() {
         if (up.error) throw new Error(`Could not store page ${p.n}: ${up.error.message}`)
       }
       const res = await must<{ id: string; repeat: boolean }>(supabase.rpc('scan_save', {
-        p_day: day, p_file_name: file.name, p_file_hash: file.hash, p_pages: pages.length, p_extra: cross.extra.map((b) => ({ id: b.id, number: b.number, shop: b.shop, total_paise: b.total_paise })),
+        p_day: day, p_file_name: file.name, p_file_hash: file.hash, p_pages: pages.length, p_vehicle: vehicle || null, p_extra: cross.extra.map((b) => ({ id: b.id, number: b.number, shop: b.shop, total_paise: b.total_paise })),
         p_slips: live.map((s, i) => { const r = cross.rows[i]; return { page: s.page, bill_no: s.billNo, date: s.date ?? day, shop: s.shop, shop_roman: s.shopRoman, shop_id: s.shopId, total_paise: paise(s.total),
           paid_paise: paise(s.paidAmount), balance_paise: paise(s.balance), lines: s.items, status: r.status, bill_id: r.bill?.id ?? null, bill_number: r.bill?.number ?? null,
           bill_total_paise: r.bill?.total_paise ?? null, ...(() => { const p = paySplit(s); return { pay_mode: p.mode, cash_paise: paise(p.cash), online_paise: paise(p.online), credit_paise: paise(p.credit) } })(), edited: s.edited, reviewed: s.reviewed || conf(s) === 'ok', flags: flagsOf(s) } }) }))
@@ -301,6 +302,9 @@ export default function ScanPage() {
       <Alert msg={msg} />
       <div className="card row-between" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <label className="field" style={{ width: 160 }}><span>Vehicle</span>
+            <select value={vehicle} onChange={(e) => setVehicle(e.target.value)} data-testid="scan-vehicle">
+              <option value="">No vehicle</option><option>Vehicle 1</option><option>Vehicle 2</option><option>Vehicle 3</option></select></label>
           <label className="field" style={{ width: 180 }}><span>Day of the parchis</span><DateField value={day} onChange={setDay} max={todayIST()} id="scan-day" testId="scan-day" /></label>
         </div>
         <label className="button primary" aria-disabled={!!busy}>
@@ -419,7 +423,7 @@ export default function ScanPage() {
           <b>Earlier scans</b>
           {(histQ.data ?? []).map((h) => (
             <div key={h.id} className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <span>{dmy(h.day)} · {h.slips} parchi · {formatPaise(h.total_paise)}</span>
+              <span>{dmy(h.day)}{h.vehicle ? ` · ${h.vehicle}` : ''} · {h.slips} parchi · {formatPaise(h.total_paise)}</span>
               <span className="row" style={{ gap: 6 }}><span className="badge badge-green">{h.matched} match</span>
                 {h.differ + h.missing > 0 && <span className="badge badge-red">{h.differ + h.missing} differ</span>}{h.extra > 0 && <span className="badge badge-amber">{h.extra} no parchi</span>}
                 <button type="button" className="icon-btn" aria-label={`Delete the scan of ${dmy(h.day)}`} data-testid="scan-del-saved" onClick={() => void removeSaved(h)}><Trash2 size={14} aria-hidden="true" /></button></span>
