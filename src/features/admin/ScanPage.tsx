@@ -103,6 +103,22 @@ function ShopPick({ shops, labels, valueId, text, paper, onPick, onText }: { sho
         </ul>)}
     </div>)
 }
+/** Second pass after the shop-name match (owner, 22 Dec 2026): a parchi whose shop name did not match (misread, blank, or entered under another
+ *  name) still matches an unmatched app bill with the same amount. On one truck the parchis and its bills run in the same order, so several bills
+ *  with that amount are taken in order; without a vehicle only a single bill with that amount counts. Without this, Save would make the bill twice. */
+function byAmount<B extends ScanBill>(slips: { total: number | null }[], pool: B[], c: { rows: { status: 'match' | 'amount' | 'missing' | 'unread'; bill: B | null }[]; extra: B[] }, ordered: boolean) {
+  const used = new Set(c.rows.map((r) => r.bill?.id).filter(Boolean) as string[])
+  const free = [...pool].filter((b) => !used.has(b.id)).sort((a, b) => a.number.localeCompare(b.number, 'en', { numeric: true }))
+  const rows = c.rows.map((r, i) => {
+    if (r.status !== 'missing' || slips[i].total === null) return r
+    const same = free.filter((b) => !used.has(b.id) && Math.abs(b.total_paise / 100 - slips[i].total!) <= 1)
+    if (!same.length || (!ordered && same.length > 1)) return r
+    used.add(same[0].id)
+    return { status: 'match' as const, bill: same[0] }
+  })
+  return { rows, extra: pool.filter((b) => !used.has(b.id)) }
+}
+
 export default function ScanPage() {
   const { t } = useTranslation()
   const qc = useQueryClient()
@@ -177,7 +193,9 @@ export default function ScanPage() {
   const live = useMemo(() => slips.filter((s) => !s.removed), [slips])
   /** A parchi entered from this page is tied to the bill it became (by bill number), so the saved scan records exactly which bill that is. */
   const cross = useMemo(() => {
-    const c = matchBills(live, bills)
+    // a vehicle's bill book is compared only with that truck's bills (21 Dec: all 40 bills of the day were compared, so 21 showed "no parchi")
+    const pool = trip ? bills.filter((b) => (billsQ.data ?? []).find((x) => x.id === b.id)?.plan_id === trip.id) : bills
+    const c = byAmount(live, pool, matchBills(live, pool), !!trip)
     const rows = c.rows.map((r, i) => {
       const m = live[i].made, n = live[i].entered
       const b = n ? bills.find((x) => x.number === n) : undefined
@@ -185,7 +203,7 @@ export default function ScanPage() {
     })
     const used = new Set(rows.map((r) => r.bill?.id).filter(Boolean))
     return { rows, extra: bills.filter((b) => !used.has(b.id) && c.extra.some((e) => e.id === b.id)) }
-  }, [live, bills])
+  }, [live, bills, billsQ.data, trip])
   const usual = useMemo(() => usualRates(live), [live])
   /** The reader's flags plus "this rate is not what the item usually costs on these bills". */
   const catQ = useQuery({ queryKey: ['scan-catalog'], queryFn: () => must<PriceRow[]>(supabase.rpc('counter_catalog')), staleTime: 10 * 60_000 })
