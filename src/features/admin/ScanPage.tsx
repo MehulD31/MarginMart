@@ -81,6 +81,7 @@ export default function ScanPage() {
 
   const shopsQ = useQuery({ queryKey: ['scan-shops'], queryFn: () => must<ShopRow[]>(supabase.from('shop').select('id, name, owner_name, locality, code, phone').order('name')) })
   const shops = useMemo(() => shopsQ.data ?? [], [shopsQ.data])
+  const vehiclesQ = useQuery({ queryKey: ['scan-vehicles'], queryFn: () => must<{ name: string }[]>(supabase.from('vehicle').select('name').eq('active', true).order('name')) })
   const aliasQ = useQuery({ queryKey: ['scan-alias'], queryFn: () => must<{ kind: 'shop' | 'item'; key: string; ref_id: string }[]>(supabase.from('scan_alias').select('kind, key, ref_id')) })
   const alias = useMemo(() => ({ shop: new Map((aliasQ.data ?? []).filter((a) => a.kind === 'shop').map((a) => [a.key, a.ref_id])), item: new Map((aliasQ.data ?? []).filter((a) => a.kind === 'item').map((a) => [a.key, a.ref_id])) }), [aliasQ.data])
   const fresh = useRef<{ shops: ShopRow[]; alias: typeof alias; catalog: PriceRow[] }>({ shops, alias, catalog: [] })
@@ -304,7 +305,7 @@ export default function ScanPage() {
         <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <label className="field" style={{ width: 160 }}><span>Vehicle</span>
             <select value={vehicle} onChange={(e) => setVehicle(e.target.value)} data-testid="scan-vehicle">
-              <option value="">No vehicle</option><option>Vehicle 1</option><option>Vehicle 2</option><option>Vehicle 3</option></select></label>
+              <option value="">No vehicle</option>{(vehiclesQ.data ?? []).map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}</select></label>
           <label className="field" style={{ width: 180 }}><span>Day of the parchis</span><DateField value={day} onChange={setDay} max={todayIST()} id="scan-day" testId="scan-day" /></label>
         </div>
         <label className="button primary" aria-disabled={!!busy}>
