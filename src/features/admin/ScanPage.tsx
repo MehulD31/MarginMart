@@ -15,6 +15,7 @@ import { aliasKey, autoVariant, billArgs, buildPrefill, fromBill, learnItems, re
 import { ChequeFields } from './ChequeFields'
 import { CHEQUE_KEYS, chequeProblem, emptyCheque, type ChequeDraft } from './cheque'
 import { useTripDetail } from './trips'
+import { applyRoute, visits, windowOf, type RoutePoint, type Visit } from './scanRoute'
 import { refreshMoney } from './money'
 import { CounterSaleForm, type SalePrefill } from './CounterSaleForm'
 import { clearScanDraft, loadScanDraft, saveScanDraft } from './scanDraft'
@@ -32,9 +33,11 @@ type Slip = ScanSlip & { key: string; page: number; shopId: string | null; revie
   /** cheque details of a cheque parchi (filled on this page; Save makes the cheque bill with them) */
   cheque?: ChequeDraft
   /** the bill Save made from this parchi (kept, so saving again after a failure never makes it twice) */
-  made?: { id: string; number: string; total_paise: number } }
+  made?: { id: string; number: string; total_paise: number }
+  /** the manager picked or typed the shop himself (the route pass never changes it) / the shop was found from the truck's GPS route */
+  manualShop?: boolean; routeHit?: boolean }
 interface PageRead { n: number; image: string; state: 'wait' | 'reading' | 'done' | 'failed'; note?: string; readers?: ReaderInfo[]; unreadable: string[] }
-interface ShopRow { id: string; name: string; owner_name: string | null; locality: string | null; code: string | null; phone: string | null }
+interface ShopRow { id: string; name: string; owner_name: string | null; locality: string | null; code: string | null; phone: string | null; lat: number | null; lng: number | null }
 interface SavedBatch { id: string; day: string; file_name: string; slips: number; total_paise: number; matched: number; differ: number; missing: number; extra: number; edited: number; created_at: string; file_hash: string; pages: number; vehicle: string | null }
 
 const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
@@ -160,7 +163,7 @@ export default function ScanPage() {
     return () => window.clearTimeout(id)
   }, [draftReady, day, vehicle, file, pages, slips])
 
-  const shopsQ = useQuery({ queryKey: ['scan-shops'], queryFn: () => must<ShopRow[]>(supabase.from('shop').select('id, name, owner_name, locality, code, phone').eq('active', true).order('name').limit(5000)) })
+  const shopsQ = useQuery({ queryKey: ['scan-shops'], queryFn: () => must<ShopRow[]>(supabase.from('shop').select('id, name, owner_name, locality, code, phone, lat, lng').eq('active', true).order('name').limit(5000)) })
   const shops = useMemo(() => shopsQ.data ?? [], [shopsQ.data])
   const vehiclesQ = useQuery({ queryKey: ['scan-vehicles'], queryFn: () => must<{ id: string; name: string }[]>(supabase.from('vehicle').select('id, name').eq('active', true).order('name')) })
   /** The chosen vehicle's loading (trip) on the parchis' day: bills entered from this scan go on that trip, so stock comes off that truck. */
@@ -209,6 +212,30 @@ export default function ScanPage() {
   const catQ = useQuery({ queryKey: ['scan-catalog'], queryFn: () => must<PriceRow[]>(supabase.rpc('counter_catalog')), staleTime: 10 * 60_000 })
   const catalog = useMemo(() => catQ.data ?? [], [catQ.data])
   useEffect(() => { fresh.current = { shops, alias, catalog } }, [shops, alias, catalog])   // read by the page reader, which outlives a render
+  // ---- the truck's live route (owner, 22 Dec 2026): where it stopped, in order, helps link the shops ----
+  /** The shops the vehicle's GPS came within 60 m of on that day (IST), in the order it reached them. [] = no GPS for it. */
+  const loadRoute = async (vName: string, d: string): Promise<Visit[]> => {
+    const v = (vehiclesQ.data ?? []).find((x) => x.name === vName)
+    if (!v) return []
+    const fv = await must<{ imei: string }[]>(supabase.from('fleet_vehicle').select('imei').eq('vehicle_id', v.id))
+    if (!fv[0]) return []
+    const from = new Date(`${d}T00:00:00+05:30`), to = new Date(from.getTime() + 864e5)
+    const pts = await must<RoutePoint[]>(supabase.from('fleet_point').select('at, lat, lng').eq('imei', fv[0].imei).gte('at', from.toISOString()).lt('at', to.toISOString()).order('at').limit(5000))
+    return visits(pts, fresh.current.shops)
+  }
+  const routeQ = useQuery({ queryKey: ['scan-route', vehicle, day], enabled: !!vehicle && !!vehiclesQ.data && shopsQ.isSuccess, queryFn: () => loadRoute(vehicle, day), staleTime: 5 * 60_000 })
+  const route = useMemo(() => (vehicle ? routeQ.data ?? [] : []), [vehicle, routeQ.data])
+  const slipsRef = useRef<Slip[]>([])
+  useEffect(() => { slipsRef.current = slips }, [slips])
+  /** Links the parchis the names alone could not, from the truck's stops (applyRoute). Never changes a shop the manager picked. */
+  async function routePass(vName = vehicle, d?: string) {
+    if (!vName) return
+    await new Promise((r) => window.setTimeout(r, 0))   // let the last readings land first
+    const days = slipsRef.current.map((s) => s.date).filter((x): x is string => !!x)
+    const dd = d ?? [...new Set(days)].sort((a, b) => days.filter((x) => x === b).length - days.filter((x) => x === a).length)[0] ?? day
+    const vis = await qc.fetchQuery({ queryKey: ['scan-route', vName, dd], queryFn: () => loadRoute(vName, dd), staleTime: 5 * 60_000 }).catch(() => [] as Visit[])
+    if (vis.length) setSlips((l) => applyRoute(l, vis, fresh.current.shops))
+  }
   /** Price-list queries first (they tolerate normal discounts); the scan's own "usual rate" only for items the price list cannot place. */
   const priceQ = (s: Slip) => priceFlags(s, catalog, s.okPrice)
   const usualQ = (s: Slip) => rateFlags(s, usual).filter((f) => f.line !== undefined && !s.okPrice.includes(f.line) && !checkRate(s.items[f.line].item, s.items[f.line].rate, catalog).known)
@@ -266,11 +293,14 @@ export default function ScanPage() {
   /** The shop from the list that the written name most likely is: only when clearly the best (so a wrong guess never passes quietly). */
   const guess = (name: string, trustFuzzy = true, written?: string) => {
     const { shops, alias } = fresh.current
-    const known = alias.shop.get(aliasKey(name)) ?? (written ? alias.shop.get(aliasKey(written)) : undefined); const hit = known ? shops.find((s) => s.id === known) : null
-    if (hit) return hit
-    // the written name is exactly one shop's name: that shop, even when other shops look alike
+    // the written name is exactly one shop's name: that shop, even when other shops look alike, and even over a remembered link to another
+    // name (22 Dec: one slip on the list taught "Gupta Paan" = Munna Paan while a shop named Gupta Paan exists)
     const exact = shops.filter((s) => aliasKey(s.name) === aliasKey(name))
     if (exact.length === 1) return exact[0]
+    const known = alias.shop.get(aliasKey(name)) ?? (written ? alias.shop.get(aliasKey(written)) : undefined); const hit = known ? shops.find((s) => s.id === known) : null
+    // several shops have exactly this name (two "Gupta Paan"): a remembered one of them wins; otherwise leave it for the truck route to decide
+    if (exact.length > 1) return hit && exact.some((s) => s.id === hit.id) ? hit : null
+    if (hit) return hit
     if (!trustFuzzy) return null
     const sc = shops.map((s) => ({ s, n: Math.max(nameScore(name, s.name), s.owner_name ? nameScore(name, `${s.name} ${s.owner_name}`) : 0) })).sort((a, b) => b.n - a.n)
     return sc[0] && sc[0].n >= 0.8 && (!sc[1] || sc[0].n - sc[1].n >= 0.08) ? sc[0].s : null
@@ -349,6 +379,7 @@ export default function ScanPage() {
         if (top && top !== day) setDay(top)
         return l
       })
+      void routePass()   // the truck's GPS route helps link the shops the names alone could not
     } catch (e) { setMsg({ kind: 'error', text: e instanceof Error ? e.message : errorMessage(t, e) }); setBusy(null) }
     finally { if (input.current) input.current.value = '' }
   }
@@ -464,7 +495,7 @@ export default function ScanPage() {
   const linkShop = (s: Slip, id: string) => {
     const hit = shops.find((x) => x.id === id)
     if (!hit) return
-    patch(s.key, (x) => ({ ...x, shopId: hit.id, shopRoman: hit.name }))
+    patch(s.key, (x) => ({ ...x, shopId: hit.id, shopRoman: hit.name, manualShop: true, routeHit: false }))
     remember('shop', s.shop, hit.id); remember('shop', s.paper, hit.id)
   }
   const pickProduct = (s: Slip, k: number, id: string) => {
@@ -511,9 +542,9 @@ export default function ScanPage() {
       <div className="card row-between" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <label className="field" style={{ width: 160 }}><span>Vehicle</span>
-            <select value={vehicle} onChange={(e) => setVehicle(e.target.value)} data-testid="scan-vehicle">
+            <select value={vehicle} onChange={(e) => { setVehicle(e.target.value); void routePass(e.target.value) }} data-testid="scan-vehicle">
               <option value="">No vehicle</option>{(vehiclesQ.data ?? []).map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}</select></label>
-          <label className="field" style={{ width: 180 }}><span>Day of the parchis</span><DateField value={day} onChange={setDay} max={todayIST()} id="scan-day" testId="scan-day" /></label>
+          <label className="field" style={{ width: 180 }}><span>Day of the parchis</span><DateField value={day} onChange={(d) => { setDay(d); void routePass(vehicle, d) }} max={todayIST()} id="scan-day" testId="scan-day" /></label>
         </div>
         <label className="button primary" aria-disabled={!!busy}>
           <FileUp size={16} aria-hidden="true" />{busy ? 'Working…' : 'Choose PDF or photos'}
@@ -567,10 +598,24 @@ export default function ScanPage() {
           </div>
           <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
             <label className="field"><span>Shop {s.shop && <span className="hint">(paper: {s.shop})</span>}</span>
-              <ShopPick shops={shops} labels={labels} valueId={s.shopId} text={s.shopRoman ?? ''} paper={s.shopRoman || s.shop} onPick={(id) => linkShop(s, id)} onText={(t) => patch(s.key, (x) => ({ ...x, shopId: null, shopRoman: t }))} />
-              {s.shopId ? <span className="badge badge-green" data-testid="scan-linked" style={{ alignSelf: 'flex-start' }}><Link2 size={12} aria-hidden="true" /> Linked to a shop in the app</span>
+              <ShopPick shops={shops} labels={labels} valueId={s.shopId} text={s.shopRoman ?? ''} paper={s.shopRoman || s.shop} onPick={(id) => linkShop(s, id)} onText={(t) => patch(s.key, (x) => ({ ...x, shopId: null, shopRoman: t, manualShop: true, routeHit: false }))} />
+              {s.shopId ? <span className="badge badge-green" data-testid="scan-linked" style={{ alignSelf: 'flex-start' }}><Link2 size={12} aria-hidden="true" /> {s.routeHit ? 'Linked from the truck route' : 'Linked to a shop in the app'}</span>
                 : <span className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}><span className="badge badge-amber" data-testid="scan-unlinked">Not linked: pick from the list</span>
-                  <button type="button" className="btn-sm" onClick={() => setNewShopFor(s.key)}><Store size={14} aria-hidden="true" /> Add as new shop</button></span>}</label>
+                  <button type="button" className="btn-sm" onClick={() => setNewShopFor(s.key)}><Store size={14} aria-hidden="true" /> Add as new shop</button></span>}
+              {(() => {
+                if (!route.length) return null
+                const sh = shops.find((x) => x.id === s.shopId)
+                // a linked shop with a location that the truck never came near that day: probably the wrong shop
+                if (sh && sh.lat != null && !route.some((v) => v.shopId === sh.id)) return <span className="badge badge-amber" data-testid="scan-not-on-route" style={{ alignSelf: 'flex-start', whiteSpace: 'normal' }}>{vehicle} did not stop near this shop on {dmy(day)}</span>
+                if (s.shopId) return null
+                // unlinked: the truck's stops between the parchi before and the one after (only when that narrows it to a few)
+                const used = new Set(live.map((x) => x.shopId).filter(Boolean) as string[])
+                const stops = windowOf(live, i, route).filter((v) => !used.has(v.shopId))
+                if (!stops.length || stops.length > 6) return null
+                const hm = (t: string) => new Date(t).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' })
+                return <span className="row" style={{ gap: 6, flexWrap: 'wrap' }} data-testid="scan-route-stops"><span className="cell-sub">Truck stopped near:</span>
+                  {stops.map((v) => { const x = shops.find((y) => y.id === v.shopId); return x && <button key={v.shopId} type="button" className="btn-sm" onClick={() => linkShop(s, x.id)}>{x.name} · {hm(v.at)}</button> })}</span>
+              })()}</label>
             <label className="field"><span>Bill no.</span><input value={s.billNo ?? ''} onChange={(e) => patch(s.key, (x) => ({ ...x, billNo: e.target.value.slice(0, 12) || null }))} /></label>
             <label className="field"><span>Date (dd/mm/yy)</span><DateBox value={s.date} onCommit={(d) => patch(s.key, (x) => ({ ...x, date: d }))} /></label>
             <label className="field"><span>How paid</span>
@@ -659,7 +704,7 @@ export default function ScanPage() {
         {newShopFor !== null && (() => {
           const cur = slips.find((x) => x.key === newShopFor)
           return <NewShopForm initialName={cur?.shopRoman || cur?.shop || ''} onCancel={() => setNewShopFor(null)} onDone={(sh) => {
-            if (cur) { patch(cur.key, (x) => ({ ...x, shopId: sh.id, shopRoman: sh.name })); remember('shop', cur.shop, sh.id); remember('shop', cur.paper, sh.id) }
+            if (cur) { patch(cur.key, (x) => ({ ...x, shopId: sh.id, shopRoman: sh.name, manualShop: true, routeHit: false })); remember('shop', cur.shop, sh.id); remember('shop', cur.paper, sh.id) }
             setNewShopFor(null); void qc.invalidateQueries({ queryKey: ['scan-shops'] })
           }} />
         })()}
