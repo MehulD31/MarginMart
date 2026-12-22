@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkSlip, cleanSlip, confidence, lineSum, matchBills, mergeReadings, nameScore, num, readPage } from './parchiScan.js'
+import { checkSlip, cleanSlip, confidence, lineSum, matchBills, mergeReadings, nameScore, num, rateFlags, readPage, usualRates } from './parchiScan.js'
 
 // The 21 Dec sample page (a steel invoice with a handwritten tally): 7 lines, written total 42,311 (printed 42,312, ₹1 rounding).
 const tally = {
@@ -175,5 +175,25 @@ describe('a shop picked from the list is certain', () => {
     const { rows } = matchBills([{ shop: 'x', shopRoman: 'Dube Paan', shopId: 's-1', total: 1755 }],
       [{ id: 'b', number: 'KD-9', shop: 'Dubey Pan Bhandar Camp 2', shop_id: 's-1', total_paise: 175500 }, { id: 'c', number: 'KD-10', shop: 'Dube Paan', shop_id: 's-2', total_paise: 175500 }])
     expect(rows[0].bill?.number).toBe('KD-9')
+  })
+})
+describe('an item whose rate is unusual in this scan', () => {
+  // 21 Dec: Aquafina is 140 on most bills; bill 620 sold 10 at 130; bill 631 was read as 110 by both readers (the paper says 140).
+  const af = (n: number, rate: number) => cleanSlip({ shop: `s${n}`, total: rate, items: [{ item: 'A.F', qty: 1, rate, amount: rate }] })
+  const slips = [af(616, 140), af(620, 130), af(629, 140), af(630, 140), af(631, 110)]
+  it('finds the usual rate only when one rate clearly dominates', () => {
+    expect(usualRates(slips).get('af')).toMatchObject({ rate: 140, n: 5 })
+    expect(usualRates(slips.slice(0, 3)).size).toBe(0)                         // too few to say
+    expect(usualRates([...slips.slice(0, 2), af(1, 100), af(2, 150), af(3, 120)]).size).toBe(0)  // no clear usual rate
+  })
+  it('flags the 110, flags the 130 as a check, leaves the 140s alone', () => {
+    const u = usualRates(slips)
+    expect(rateFlags(slips[4], u).map((x) => x.msg)).toEqual(['Line 1: A.F is usually ₹140 on these bills, written ₹110'])
+    expect(rateFlags(slips[1], u)).toHaveLength(1)
+    expect(rateFlags(slips[0], u)).toEqual([])
+  })
+  it('spelling and spaces do not split an item (A.F / a f / AF)', () => {
+    const mix = [af(1, 140), af(2, 140), cleanSlip({ items: [{ item: 'a f', rate: 140 }] }), cleanSlip({ items: [{ item: 'AF', rate: 140 }] }), cleanSlip({ items: [{ item: 'A-F', rate: 110 }] })]
+    expect(rateFlags(mix[4], usualRates(mix))).toHaveLength(1)
   })
 })

@@ -20,3 +20,5 @@ export interface ReaderInfo { reader: 'a' | 'b'; ok: boolean; model?: string; ms
 export function readPage(post: (reader: 'a' | 'b', image: string) => Promise<{ status: number; json: Record<string, unknown> & { data?: { slips?: unknown[]; unreadable?: unknown[]; page_total?: unknown }; model?: string; ms?: number; error?: string } }>, image: string,
   opts?: { delays?: number[]; wait?: (ms: number) => Promise<void>; onStatus?: (msg: string) => void }): Promise<{
   slips: ScanSlip[]; notes: string[]; readers: ReaderInfo[]; unreadable: string[]; page_total: number | null }>
+export function usualRates(slips: Pick<ScanSlip, 'items'>[]): Map<string, { rate: number; n: number; share: number }>
+export function rateFlags(slip: Pick<ScanSlip, 'items'>, usual: Map<string, { rate: number; n: number; share: number }>): ScanFlag[]

@@ -9,7 +9,7 @@ import { errorMessage } from '../../shared/ui/errors'
 import { DateField } from '../../shared/ui/DateField'
 import { useConfirm } from '../../shared/ui/confirm'
 import { Alert, Empty, PageHeader, Sheet, Skeleton, type Msg } from '../../shared/ui/kit'
-import { checkSlip, confidence, matchBills, nameScore, num, readPage, type ReaderInfo, type ScanBill, type ScanSlip } from '../../shared/parchiScan.js'
+import { checkSlip, confidence, matchBills, nameScore, num, rateFlags, readPage, usualRates, type ReaderInfo, type ScanBill, type ScanSlip } from '../../shared/parchiScan.js'
 import { filesToPages, sha256 } from './scanFile'
 import { todayIST } from './opsData'
 import type { CounterBill } from './CounterSaleForm'
@@ -84,9 +84,13 @@ export default function ScanPage() {
 
   const live = useMemo(() => slips.filter((s) => !s.removed), [slips])
   const cross = useMemo(() => matchBills(live, bills), [live, bills])
+  const usual = useMemo(() => usualRates(live), [live])
+  /** The reader's flags plus "this rate is not what the item usually costs on these bills". */
+  const flagsOf = (s: Slip) => [...s.flags, ...rateFlags(s, usual)]
+  const conf = (s: Slip) => { const c = confidence(s); return c === 'ok' && rateFlags(s, usual).length ? 'check' : c }
   /** A date on the paper that is not the chosen day (a misread digit, or an older slip in the pile): the manager must look. */
   const dateOff = (s: Slip) => !!s.date && s.date !== day
-  const needCheck = live.filter((s) => (confidence(s) !== 'ok' || dateOff(s)) && !s.reviewed).length
+  const needCheck = live.filter((s) => (conf(s) !== 'ok' || dateOff(s)) && !s.reviewed).length
   const counts = useMemo(() => ({ match: cross.rows.filter((r) => r.status === 'match').length, amount: cross.rows.filter((r) => r.status === 'amount').length,
     missing: cross.rows.filter((r) => r.status === 'missing' || r.status === 'unread').length }), [cross])
   const total = live.reduce((a, s) => a + (s.total ?? 0), 0)
@@ -176,7 +180,7 @@ export default function ScanPage() {
         p_day: day, p_file_name: file.name, p_file_hash: file.hash, p_pages: pages.length, p_extra: cross.extra.map((b) => ({ id: b.id, number: b.number, shop: b.shop, total_paise: b.total_paise })),
         p_slips: live.map((s, i) => { const r = cross.rows[i]; return { page: s.page, bill_no: s.billNo, date: s.date ?? day, shop: s.shop, shop_roman: s.shopRoman, shop_id: s.shopId, total_paise: paise(s.total),
           paid_paise: paise(s.paidAmount), balance_paise: paise(s.balance), lines: s.items, status: r.status, bill_id: r.bill?.id ?? null, bill_number: r.bill?.number ?? null,
-          bill_total_paise: r.bill?.total_paise ?? null, edited: s.edited, reviewed: s.reviewed || confidence(s) === 'ok', flags: s.flags } }) }))
+          bill_total_paise: r.bill?.total_paise ?? null, edited: s.edited, reviewed: s.reviewed || conf(s) === 'ok', flags: flagsOf(s) } }) }))
       if (res.repeat) setMsg({ kind: 'warn', text: 'This file was already saved. Nothing changed.' })
       else {
         const { data } = await supabase.auth.getSession()
@@ -191,7 +195,7 @@ export default function ScanPage() {
   }
 
   const chip = (s: Slip, i: number) => {
-    const r = cross.rows[i]; const c = confidence(s)
+    const r = cross.rows[i]; const c = conf(s)
     return (<>
       {s.reviewed || (c === 'ok' && !dateOff(s)) ? <span className="badge badge-green">{s.reviewed ? 'Checked' : 'Looks right'}</span> : <span className={`badge ${c === 'bad' ? 'badge-red' : 'badge-amber'}`}>{c === 'bad' ? 'Needs fixing' : 'Please check'}</span>}
       {dateOff(s) && <span className="badge badge-amber">Date on paper: {dmy(s.date!)}</span>}
@@ -229,7 +233,7 @@ export default function ScanPage() {
             {needCheck > 0 && <span className="badge badge-amber">{needCheck} to check</span>}
           </div>
           <div className="row" style={{ gap: 8 }}>
-            <button type="button" className="btn-sm" onClick={() => setSlips((l) => l.map((s) => (confidence(s) === 'ok' ? { ...s, reviewed: true } : s)))}>Mark clean ones checked</button>
+            <button type="button" className="btn-sm" onClick={() => setSlips((l) => l.map((s) => (conf(s) === 'ok' && !dateOff(s) ? { ...s, reviewed: true } : s)))}>Mark clean ones checked</button>
             <button type="button" className="primary" disabled={!!busy || saving || !live.length || needCheck > 0 || !file} onClick={() => void save()} data-testid="scan-save">
               <Check size={16} aria-hidden="true" />{saving ? 'Saving…' : needCheck ? `Check ${needCheck} more` : 'Save scan'}</button>
           </div>
@@ -261,7 +265,7 @@ export default function ScanPage() {
           <div className="table-wrap"><table className="dense" style={{ width: '100%' }}>
             <thead><tr><th scope="col">Item</th><th scope="col" className="num">Qty</th><th scope="col" className="num">Rate</th><th scope="col" className="num">Amount</th><th scope="col" /></tr></thead>
             <tbody>{s.items.map((it, k) => {
-              const bad = s.flags.some((f) => f.line === k)
+              const bad = flagsOf(s).some((f) => f.line === k)
               return (<tr key={k} style={bad ? { background: '#fffbeb' } : undefined}>
                 <td><input aria-label="Item" value={it.item} style={{ minWidth: 110 }} onChange={(e) => setItem(s.key, k, { item: e.target.value })} /></td>
                 <td className="num"><NumBox label="Qty" value={it.qty} onCommit={(n) => setItem(s.key, k, { qty: n })} /></td>
@@ -271,7 +275,7 @@ export default function ScanPage() {
               </tr>)
             })}</tbody></table></div>
           <button type="button" className="btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => patch(s.key, (x) => ({ ...x, items: [...x.items, { item: '', qty: null, unit: null, rate: null, amount: null, doubt: false }] }))}><Plus size={14} aria-hidden="true" /> Add line</button>
-          {s.flags.length > 0 && <ul className="cell-sub" style={{ margin: 0, paddingLeft: 18, color: 'var(--warn)' }}>{s.flags.map((f, k) => <li key={k}>{f.msg}</li>)}</ul>}
+          {flagsOf(s).length > 0 && <ul className="cell-sub" style={{ margin: 0, paddingLeft: 18, color: 'var(--warn)' }}>{flagsOf(s).map((f, k) => <li key={k}>{f.msg}</li>)}</ul>}
           {s.alt && <p className="cell-sub" style={{ margin: 0 }}>The second reader saw: {[s.alt.shop && `shop ${s.alt.shop}`, s.alt.billNo !== undefined && `bill no ${s.alt.billNo ?? '?'}`, s.alt.total !== undefined && `total ${s.alt.total ?? '?'}`,
             s.alt.lines !== undefined && `${s.alt.lines} lines`, ...Object.entries(s.alt.items ?? {}).map(([k, v]) => `line ${Number(k) + 1}: ${Object.entries(v).map(([a, b]) => `${a} ${b ?? '?'}`).join(', ')}`)].filter(Boolean).join(' · ')}</p>}
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>

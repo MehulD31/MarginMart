@@ -186,3 +186,34 @@ export async function readPage(post, image, { delays = [6000, 15000, 30000], wai
   }
   return { slips, notes, readers: info, unreadable: (first.data?.unreadable ?? []).map((x) => String(x).slice(0, 120)).slice(0, 6), page_total: num(first.data?.page_total) }
 }
+// ---------------------------------------------------------------- an unusual rate for an item (catches a misread digit that both readers share)
+
+const itemKey = (t) => String(t ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+
+/** The usual rate of each item inside this scan: the rate used most often, when the item shows up at least 4 times and that rate is at least 55% of them.
+ *  (The writer's 4 looks like a 1: "A.F 140" read as 110 by both readers passes every sum, but it is not what A.F costs on the other bills.) */
+export function usualRates(slips) {
+  const seen = new Map()
+  for (const s of slips) for (const i of s.items) {
+    const k = itemKey(i.item)
+    if (k.length < 2 || i.rate === null || i.rate <= 0) continue
+    const m = seen.get(k) ?? new Map(); m.set(Math.round(i.rate), (m.get(Math.round(i.rate)) ?? 0) + 1); seen.set(k, m)
+  }
+  const out = new Map()
+  for (const [k, m] of seen) {
+    const n = [...m.values()].reduce((a, b) => a + b, 0)
+    const [rate, c] = [...m.entries()].sort((a, b) => b[1] - a[1])[0]
+    if (n >= 4 && c / n >= 0.55) out.set(k, { rate, n, share: c / n })
+  }
+  return out
+}
+
+/** Flags for the lines of one slip whose rate differs from the item's usual rate in this scan. */
+export function rateFlags(slip, usual) {
+  const f = []
+  slip.items.forEach((i, n) => {
+    const u = usual.get(itemKey(i.item))
+    if (u && i.rate !== null && Math.abs(i.rate - u.rate) > 1) f.push({ code: 'rate_unusual', line: n, msg: `Line ${n + 1}: ${i.item || 'item'} is usually ₹${u.rate} on these bills, written ₹${i.rate}` })
+  })
+  return f
+}
