@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkSlip, cleanSlip, confidence, lineSum, matchBills, mergeReadings, nameScore, num, rateFlags, readPage, usualRates } from './parchiScan.js'
+import { checkSlip, cleanSlip, confidence, lineSum, dayPay, matchBills, mergeReadings, nameScore, num, paySplit, rateFlags, readPage, usualRates } from './parchiScan.js'
 
 // The 21 Dec sample page (a steel invoice with a handwritten tally): 7 lines, written total 42,311 (printed 42,312, ₹1 rounding).
 const tally = {
@@ -195,5 +195,33 @@ describe('an item whose rate is unusual in this scan', () => {
   it('spelling and spaces do not split an item (A.F / a f / AF)', () => {
     const mix = [af(1, 140), af(2, 140), cleanSlip({ items: [{ item: 'a f', rate: 140 }] }), cleanSlip({ items: [{ item: 'AF', rate: 140 }] }), cleanSlip({ items: [{ item: 'A-F', rate: 110 }] })]
     expect(rateFlags(mix[4], usualRates(mix))).toHaveLength(1)
+  })
+})
+describe('how much was cash, credit and online (21 Dec 2026)', () => {
+  const REF: Record<number, number> = { 614: 1755, 615: 14050, 616: 280, 617: 530, 618: 2108, 619: 1020, 620: 2205, 621: 525, 622: 525, 623: 1055, 624: 1055, 625: 1775, 626: 710, 627: 710, 628: 7120, 629: 810, 630: 1185, 631: 140, 632: 1055 }
+  const day = Object.entries(REF).map(([no, total]) => {
+    const n = Number(no)
+    return cleanSlip({ bill_no: no, total, payment: [617, 625, 630, 632].includes(n) ? 'online' : n === 615 ? 'credit' : null, paid_amount: n === 630 ? 1175 : null, items: [{ item: 'x', qty: 1, rate: total, amount: total }] })
+  })
+  it('matches the manager\'s own tally: cash 20,018, online 4,535, credit 14,050', () => {
+    const t = dayPay(day)
+    expect(t).toMatchObject({ cash: 20018, online: 4535, credit: 14050, bills: { cash: 14, online: 4, credit: 1 } })
+    expect(t.cash + t.online + t.credit).toBe(38603)      // 38,613 less the Rs 10 discount on bill 630
+  })
+  it('a blank Paid column is cash; an unpaid mark or a balance is credit; online takes the paid amount', () => {
+    expect(paySplit(cleanSlip({ total: 530 }))).toMatchObject({ mode: 'cash', cash: 530, credit: 0 })
+    expect(paySplit(cleanSlip({ total: 14050, paid: 'unpaid' }))).toMatchObject({ mode: 'credit', cash: 0, credit: 14050 })
+    expect(paySplit(cleanSlip({ total: 1000, balance: 400, paid_amount: 600 }))).toMatchObject({ mode: 'credit', cash: 600, credit: 400 })
+    expect(paySplit(cleanSlip({ total: 1185, payment: 'online', paid_amount: 1175 }))).toMatchObject({ mode: 'online', online: 1175 })
+  })
+  it('bill 629 (Paid 280, Bal 810, total 810) is partly credit, so the manager is shown it', () => {
+    expect(paySplit(cleanSlip({ total: 810, paid_amount: 280, balance: 810 }))).toMatchObject({ mode: 'credit', cash: 280, credit: 530 })
+  })
+  it('readers that disagree on online are flagged, and the lines total is offered when a total does not add up', () => {
+    const a = { shop_roman: 'X', total: 530, payment: 'online', items: [{ item: 'a', qty: 1, rate: 530, amount: 530 }] }
+    const m = mergeReadings([a], [{ ...a, payment: null }])
+    expect(m.slips[0].flags.map((f) => f.msg).join()).toContain('how it was paid')
+    const f = checkSlip(cleanSlip({ shop_roman: 'Chandel', total: 530, items: [{ item: 'a', qty: 1, rate: 530, amount: 530 }, { item: 'b', qty: 2, rate: 140, amount: 280 }] }))
+    expect(f.find((x) => x.code === 'sum_mismatch')).toMatchObject({ suggest: 810 })
   })
 })

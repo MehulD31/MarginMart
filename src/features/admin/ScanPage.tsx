@@ -9,7 +9,7 @@ import { errorMessage } from '../../shared/ui/errors'
 import { DateField } from '../../shared/ui/DateField'
 import { useConfirm } from '../../shared/ui/confirm'
 import { Alert, Empty, PageHeader, Sheet, Skeleton, type Msg } from '../../shared/ui/kit'
-import { checkSlip, confidence, lineSum, matchBills, nameScore, num, rateFlags, readPage, usualRates, type ReaderInfo, type ScanBill, type ScanFlag, type ScanSlip } from '../../shared/parchiScan.js'
+import { checkSlip, confidence, dayPay, lineSum, matchBills, paySplit, nameScore, num, rateFlags, readPage, usualRates, type ReaderInfo, type ScanBill, type ScanFlag, type ScanSlip } from '../../shared/parchiScan.js'
 import { checkRate, priceFlags, type PriceRow } from '../../shared/parchiPrice.js'
 import { filesToPages, sha256 } from './scanFile'
 import { todayIST } from './opsData'
@@ -101,6 +101,7 @@ export default function ScanPage() {
   const counts = useMemo(() => ({ match: cross.rows.filter((r) => r.status === 'match').length, amount: cross.rows.filter((r) => r.status === 'amount').length,
     missing: cross.rows.filter((r) => r.status === 'missing' || r.status === 'unread').length }), [cross])
   const total = live.reduce((a, s) => a + (s.total ?? 0), 0)
+  const pay = useMemo(() => dayPay(live), [live])
 
   /** The shop from the list that the written name most likely is: only when clearly the best (so a wrong guess never passes quietly). */
   const guess = (name: string) => {
@@ -197,7 +198,7 @@ export default function ScanPage() {
         p_day: day, p_file_name: file.name, p_file_hash: file.hash, p_pages: pages.length, p_extra: cross.extra.map((b) => ({ id: b.id, number: b.number, shop: b.shop, total_paise: b.total_paise })),
         p_slips: live.map((s, i) => { const r = cross.rows[i]; return { page: s.page, bill_no: s.billNo, date: s.date ?? day, shop: s.shop, shop_roman: s.shopRoman, shop_id: s.shopId, total_paise: paise(s.total),
           paid_paise: paise(s.paidAmount), balance_paise: paise(s.balance), lines: s.items, status: r.status, bill_id: r.bill?.id ?? null, bill_number: r.bill?.number ?? null,
-          bill_total_paise: r.bill?.total_paise ?? null, edited: s.edited, reviewed: s.reviewed || conf(s) === 'ok', flags: flagsOf(s) } }) }))
+          bill_total_paise: r.bill?.total_paise ?? null, ...(() => { const p = paySplit(s); return { pay_mode: p.mode, cash_paise: paise(p.cash), online_paise: paise(p.online), credit_paise: paise(p.credit) } })(), edited: s.edited, reviewed: s.reviewed || conf(s) === 'ok', flags: flagsOf(s) } }) }))
       if (res.repeat) setMsg({ kind: 'warn', text: 'This file was already saved. Nothing changed.' })
       else {
         const { data } = await supabase.auth.getSession()
@@ -256,6 +257,15 @@ export default function ScanPage() {
           </div>
         </div>)}
 
+      {pages.length > 0 && live.length > 0 && (
+        <div className="card row-between" style={{ gap: 12, flexWrap: 'wrap' }} data-testid="scan-pay">
+          <div><div className="cell-sub">Cash</div><b data-testid="scan-cash">₹{pay.cash.toLocaleString('en-IN')}</b> <span className="cell-sub">{pay.bills.cash} bills</span></div>
+          <div><div className="cell-sub">Online</div><b>₹{pay.online.toLocaleString('en-IN')}</b> <span className="cell-sub">{pay.bills.online} bills</span></div>
+          <div><div className="cell-sub">Baki (credit)</div><b>₹{pay.credit.toLocaleString('en-IN')}</b> <span className="cell-sub">{pay.bills.credit} bills</span></div>
+          <div><div className="cell-sub">All parchis</div><b>₹{total.toLocaleString('en-IN')}</b></div>
+          <div className="cell-sub" style={{ flexBasis: '100%' }}>A bill with nothing written about payment counts as cash. Change "How paid" on a bill if that is wrong.</div>
+        </div>)}
+
       {pages.filter((p) => p.state === 'failed').map((p) => (
         <div key={p.n} className="alert alert-warn" role="status"><span>Page {p.n}: {p.note}</span>
           <button type="button" className="btn-sm" onClick={() => void readAll(pages, p.n)} disabled={!!busy}>Retry</button></div>))}
@@ -275,6 +285,9 @@ export default function ScanPage() {
                 onChange={(e) => { const hit = byLabel.get(e.target.value.toLowerCase()); patch(s.key, (x) => ({ ...x, shopId: hit?.id ?? null, shopRoman: hit ? hit.name : e.target.value })) }} /></label>
             <label className="field"><span>Bill no.</span><input value={s.billNo ?? ''} onChange={(e) => patch(s.key, (x) => ({ ...x, billNo: e.target.value.slice(0, 12) || null }))} /></label>
             <label className="field"><span>Date (dd/mm/yy)</span><DateBox value={s.date} onCommit={(d) => patch(s.key, (x) => ({ ...x, date: d }))} /></label>
+            <label className="field"><span>How paid</span>
+              <select value={paySplit(s).mode} aria-label="How paid" data-testid="scan-mode" onChange={(e) => patch(s.key, (x) => ({ ...x, payment: e.target.value as 'cash' | 'online' | 'credit' }))}>
+                <option value="cash">Cash</option><option value="online">Online</option><option value="credit">Baki (credit)</option></select></label>
             <label className="field"><span>Total ₹</span><NumBox label="Total" wide value={s.total} onCommit={(n) => patch(s.key, (x) => ({ ...x, total: n }))} /></label>
             <label className="field"><span>Paid ₹</span><NumBox label="Paid" wide value={s.paidAmount} onCommit={(n) => patch(s.key, (x) => ({ ...x, paidAmount: n }))} /></label>
             <label className="field"><span>Balance ₹</span><NumBox label="Balance" wide value={s.balance} onCommit={(n) => patch(s.key, (x) => ({ ...x, balance: n }))} /></label>
@@ -294,6 +307,10 @@ export default function ScanPage() {
           <button type="button" className="btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => patch(s.key, (x) => ({ ...x, items: [...x.items, { item: '', qty: null, unit: null, rate: null, amount: null, doubt: false }] }))}><Plus size={14} aria-hidden="true" /> Add line</button>
           {flagsOf(s).length > 0 && <ul className="cell-sub" style={{ margin: 0, paddingLeft: 18, color: 'var(--warn)' }}>{flagsOf(s).map((f, k) => (
             <li key={k}>{f.msg}
+              {f.code === 'sum_mismatch' && f.suggest !== undefined && (
+                <span className="row" style={{ gap: 6, marginTop: 4 }}>
+                  <button type="button" className="btn-sm" data-testid="scan-use-total" onClick={() => patch(s.key, (x) => ({ ...x, total: f.suggest! }))}>Use ₹{f.suggest} as the total</button>
+                </span>)}
               {f.line !== undefined && f.suggest !== undefined && (f.code === 'price_list' || f.code === 'rate_unusual') && (
                 <span className="row" style={{ gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
                   <button type="button" className="btn-sm" data-testid="scan-use-price" onClick={() => takeListPrice(s.key, f.line!, f.suggest!)}>Use ₹{f.suggest}</button>

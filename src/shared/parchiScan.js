@@ -24,6 +24,8 @@ export function cleanSlip(raw) {
     shop: text(raw?.shop, 80), shopRoman: text(raw?.shop_roman ?? raw?.shopRoman, 80) || null, items, total: num(raw?.total),
     paid: /^(paid|cash|upi|jama)/.test(paid) ? 'paid' : /^(unpaid|udhar|credit|baki|due)/.test(paid) ? 'unpaid' : /part/.test(paid) ? 'part' : null,
     billNo: text(raw?.bill_no ?? raw?.billNo, 20).replace(/[^0-9A-Za-z\-\/]/g, '') || null,
+    // how it was paid, as written on the bill: 'online' (the word online / UPI / QR is on the bill), 'credit' (baki / udhar / a balance), 'cash'; null = nothing written
+    payment: ['cash', 'online', 'credit'].includes(String(raw?.payment ?? '').toLowerCase()) ? String(raw.payment).toLowerCase() : null,
     date: /^\d{4}-\d{2}-\d{2}$/.test(String(raw?.date ?? '')) ? String(raw.date) : null,
     paidAmount: num(raw?.paid_amount ?? raw?.paidAmount), balance: num(raw?.balance),
     note: text(raw?.note, 160) || null, doubt: Array.isArray(raw?.doubt) ? raw.doubt.map((d) => text(d, 60)).filter(Boolean).slice(0, 6) : [],
@@ -49,7 +51,7 @@ export function checkSlip(s) {
     if (a === null) complete = false; else sum += a
   })
   if (s.total === null) f.push({ code: 'no_total', msg: 'Total not read' })
-  else if (s.items.length && complete && Math.abs(sum - s.total) > Math.max(1, s.items.length * 0.5)) f.push({ code: 'sum_mismatch', msg: `Lines add up to ${r2(sum)}, total written ${s.total}` })
+  else if (s.items.length && complete && Math.abs(sum - s.total) > Math.max(1, s.items.length * 0.5)) f.push({ code: 'sum_mismatch', suggest: r2(sum), msg: `Lines add up to ${r2(sum)}, total written ${s.total}` })
   if (s.total !== null && s.total <= 0) f.push({ code: 'total_bad', msg: `Total ${s.total}` })
   if (s.total !== null && s.paidAmount !== null && s.balance !== null && Math.abs(s.paidAmount + s.balance - s.total) > 1) f.push({ code: 'pay_math', msg: `Paid ${s.paidAmount} + balance ${s.balance} is not the total ${s.total}` })
   if (s.total !== null && s.paidAmount !== null && s.paidAmount > s.total + 1) f.push({ code: 'pay_math', msg: `Paid ${s.paidAmount} is more than the total ${s.total}` })
@@ -110,6 +112,10 @@ export function mergeReadings(a, b) {
     if (s.total !== t.total) alt.total = t.total
     if (s.billNo !== t.billNo && (s.billNo || t.billNo)) { alt.billNo = t.billNo; flags.push({ code: 'readers_differ', msg: `Readers differ on the bill number (${s.billNo ?? '?'} / ${t.billNo ?? '?'})` }) }
     if (s.paidAmount !== t.paidAmount) alt.paidAmount = t.paidAmount
+    if (s.payment !== t.payment) {   // one reader saw "online" or a balance and the other did not: the cash figure depends on it
+      alt.payment = t.payment
+      if (s.payment === 'online' || t.payment === 'online' || s.payment === 'credit' || t.payment === 'credit') flags.push({ code: 'readers_differ', msg: `Readers differ on how it was paid (${s.payment ?? 'nothing written'} / ${t.payment ?? 'nothing written'})` })
+    }
     // same lines in a different order (a reader can scramble rows) is agreement, not a disagreement
     const sig = (x) => x.items.map((i) => `${i.qty}|${i.rate}|${i.amount}`).sort().join(';')
     const sameLines = s.items.length === t.items.length && sig(s) === sig(t)
@@ -216,4 +222,28 @@ export function rateFlags(slip, usual) {
     if (u && i.rate !== null && Math.abs(i.rate - u.rate) > 1) f.push({ code: 'rate_unusual', line: n, suggest: u.rate, msg: `Line ${n + 1}: ${i.item || 'item'} is usually ₹${u.rate} on these bills, written ₹${i.rate}` })
   })
   return f
+}
+// ---------------------------------------------------------------- how much was cash, credit, online
+
+/** One slip's money split. How it was paid comes from what is written: 'online' / 'credit' (or an unpaid mark, or a balance) / otherwise cash (a blank Paid
+ *  column counts as cash, as the manager's own tally does). Online and cash take the Paid amount when one is written (a Rs 10 discount shows there), else the
+ *  total; credit is the total not received. Returns rupees { mode, cash, online, credit }. */
+export function paySplit(s) {
+  const total = s.total ?? 0
+  const mode = s.payment ?? (s.paid === 'unpaid' || (s.balance !== null && s.balance > 0 && (s.paidAmount === null || s.paidAmount < total)) ? 'credit' : 'cash')
+  const got = s.paidAmount !== null && s.paidAmount >= 0 && s.paidAmount <= total + 1 ? s.paidAmount : null
+  if (mode === 'online') return { mode, cash: 0, online: got ?? total, credit: 0 }
+  if (mode === 'credit') { const cash = got ?? 0; return { mode, cash, online: 0, credit: Math.max(0, r2(total - cash)) } }
+  const cash = got ?? total
+  return { mode, cash, online: 0, credit: Math.max(0, r2(total - cash)) }
+}
+
+/** The day's totals over many slips: { cash, online, credit, bills: { cash, online, credit } }. */
+export function dayPay(slips) {
+  const t = { cash: 0, online: 0, credit: 0, bills: { cash: 0, online: 0, credit: 0 } }
+  for (const s of slips) {
+    const p = paySplit(s)
+    t.cash += p.cash; t.online += p.online; t.credit += p.credit; t.bills[p.mode]++
+  }
+  return { ...t, cash: r2(t.cash), online: r2(t.online), credit: r2(t.credit) }
 }

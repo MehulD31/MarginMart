@@ -2,9 +2,9 @@
 export interface ScanLine { item: string; qty: number | null; unit: string | null; rate: number | null; amount: number | null; doubt: boolean }
 export interface ScanFlag { code: string; line?: number; msg: string; suggest?: number }
 export interface ScanSlip {
-  billNo: string | null; date: string | null; paidAmount: number | null; balance: number | null
+  billNo: string | null; date: string | null; paidAmount: number | null; balance: number | null; payment: 'cash' | 'online' | 'credit' | null
   shop: string; shopRoman: string | null; items: ScanLine[]; total: number | null; paid: 'paid' | 'unpaid' | 'part' | null; note: string | null; doubt: string[]
-  flags: ScanFlag[]; alt?: { shop?: string; billNo?: string | null; paidAmount?: number | null; total?: number | null; lines?: number; items?: Record<number, { qty?: number | null; rate?: number | null; amount?: number | null }> } | null; fromB?: boolean
+  flags: ScanFlag[]; alt?: { payment?: 'cash' | 'online' | 'credit' | null; shop?: string; billNo?: string | null; paidAmount?: number | null; total?: number | null; lines?: number; items?: Record<number, { qty?: number | null; rate?: number | null; amount?: number | null }> } | null; fromB?: boolean
 }
 export type ScanBill = { id: string; number: string; shop: string; total_paise: number; shop_id?: string | null }
 export function num(v: unknown): number | null
@@ -22,3 +22,6 @@ export function readPage(post: (reader: 'a' | 'b', image: string) => Promise<{ s
   slips: ScanSlip[]; notes: string[]; readers: ReaderInfo[]; unreadable: string[]; page_total: number | null }>
 export function usualRates(slips: Pick<ScanSlip, 'items'>[]): Map<string, { rate: number; n: number; share: number }>
 export function rateFlags(slip: Pick<ScanSlip, 'items'>, usual: Map<string, { rate: number; n: number; share: number }>): ScanFlag[]
+export type PaySplit = { mode: 'cash' | 'online' | 'credit'; cash: number; online: number; credit: number }
+export function paySplit(s: Pick<ScanSlip, 'total' | 'paidAmount' | 'balance' | 'paid' | 'payment'>): PaySplit
+export function dayPay(slips: Pick<ScanSlip, 'total' | 'paidAmount' | 'balance' | 'paid' | 'payment'>[]): { cash: number; online: number; credit: number; bills: { cash: number; online: number; credit: number } }
