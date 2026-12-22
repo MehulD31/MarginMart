@@ -13,6 +13,7 @@ import { checkSlip, confidence, dayPay, lineSum, matchBills, paySplit, nameScore
 import { checkRate, priceFlags, type PriceRow } from '../../shared/parchiPrice.js'
 import { aliasKey, autoVariant, buildPrefill, uuidFromHex } from './scanLink'
 import { CounterSaleForm, type SalePrefill } from './CounterSaleForm'
+import { clearScanDraft, loadScanDraft, saveScanDraft } from './scanDraft'
 import { NewShopForm } from './NewShopForm'
 import { filesToPages, sha256 } from './scanFile'
 import { todayIST } from './opsData'
@@ -111,6 +112,29 @@ export default function ScanPage() {
   const [newShopFor, setNewShopFor] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const gen = useRef(0)   // bumped by "Delete this PDF", so a page still being read does not bring the slips back
+  // The scan in progress survives leaving the page or a refresh (scanDraft.ts). Nothing is written until the old copy has been read back.
+  const [draftReady, setDraftReady] = useState(false)
+  useEffect(() => {
+    let live = true
+    void loadScanDraft<PageRead, Slip>().then((d) => {
+      if (!live) return
+      if (d) {
+        // a page that was still being read when the page was left: it has to be read again
+        setPages(d.pages.map((p) => (p.state === 'reading' || p.state === 'wait' ? { ...p, state: 'failed', note: 'Not read yet. Tap Retry or "Read the rest".' } : p)))
+        setSlips(d.slips); setFile(d.file); setDay(d.day); setVehicle(d.vehicle)
+        const ago = Math.round((Date.now() - d.at) / 60_000)
+        setMsg({ kind: 'success', text: `Your unsaved scan is back (${d.slips.filter((s) => !s.removed).length} parchi, last change ${ago < 1 ? 'just now' : `${ago} min ago`}). Carry on, then tap Save scan.` })
+      }
+      setDraftReady(true)
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- bumping the live counter on leave is the point (stale readers check it)
+    return () => { live = false; gen.current++ }   // leaving the page stops the reader; the draft keeps what was read
+  }, [])
+  useEffect(() => {
+    if (!draftReady) return
+    const id = window.setTimeout(() => { void (file && pages.length ? saveScanDraft({ day, vehicle, file, pages, slips }) : clearScanDraft()) }, 400)
+    return () => window.clearTimeout(id)
+  }, [draftReady, day, vehicle, file, pages, slips])
 
   const shopsQ = useQuery({ queryKey: ['scan-shops'], queryFn: () => must<ShopRow[]>(supabase.from('shop').select('id, name, owner_name, locality, code, phone').eq('active', true).order('name').limit(5000)) })
   const shops = useMemo(() => shopsQ.data ?? [], [shopsQ.data])
@@ -279,7 +303,7 @@ export default function ScanPage() {
         const n = await fetch('/api/scan-parchi', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session?.access_token ?? ''}` }, body: JSON.stringify({ notify: res.id }) })
           .then((r) => r.json()).catch(() => null)
         setMsg({ kind: 'success', text: `Saved. ${n?.sent ? 'Summary sent to the Telegram group.' : 'Telegram summary could not be sent.'}` })
-        setSlips([]); setPages([]); setFile(null)
+        setSlips([]); setPages([]); setFile(null); void clearScanDraft()
         void qc.invalidateQueries({ queryKey: ['scan-history'] })
       }
     } catch (e) { setMsg({ kind: 'error', text: e instanceof Error && !/^[A-Z_]+$/.test(e.message) ? e.message : errorMessage(t, e) }) }
@@ -290,7 +314,7 @@ export default function ScanPage() {
   async function discard() {
     if (!(await confirm({ title: 'Delete this PDF?', confirm: 'Delete', danger: true, body: `The ${pages.length} pages and everything read from them are thrown away. Nothing was saved yet. You can upload the file again.` }))) return
     gen.current++
-    setSlips([]); setPages([]); setFile(null); setBusy(null); setMsg(null); setEntering(null)
+    setSlips([]); setPages([]); setFile(null); setBusy(null); setMsg(null); setEntering(null); void clearScanDraft()
     if (input.current) input.current.value = ''
   }
 
@@ -396,6 +420,9 @@ export default function ScanPage() {
 
 
 
+      {pages.filter((p) => p.state === 'failed').length > 1 && (
+        <button type="button" className="btn-sm primary" style={{ alignSelf: 'flex-start' }} disabled={!!busy} data-testid="scan-read-rest"
+          onClick={() => void readAll(pages.filter((p) => p.state === 'failed'))}>Read the rest ({pages.filter((p) => p.state === 'failed').length} pages)</button>)}
       {pages.filter((p) => p.state === 'failed').map((p) => (
         <div key={p.n} className="alert alert-warn" role="status"><span>Page {p.n}: {p.note}</span>
           <button type="button" className="btn-sm" onClick={() => void readAll(pages, p.n)} disabled={!!busy}>Retry</button></div>))}
