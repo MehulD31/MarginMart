@@ -47,7 +47,11 @@ const dayIST = (d: Date | string) => new Date(d).toLocaleDateString('en-CA', { t
 const shiftDay = (iso: string, n: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 
 /** New counter sale or edit of an existing one. Saves through counter_sale_save, so stock and checks match Telegram and the sheet. */
-export function CounterSaleForm({ bill, paidInto, onDone, planId: planProp, vehicle: vehicleProp }: { bill?: CounterBill; paidInto?: string; onDone: (number?: string, day?: string) => void; planId?: string; vehicle?: string }) {
+/** A new bill opened already filled in (the Scan parchis page): the manager still checks it and taps Save, so every check of a normal bill applies.
+ *  `action` is the bill's idempotency key, so entering the same scanned parchi twice can never make two bills. Not kept as a draft. */
+export interface SalePrefill { action: string; shop: ShopRow; lines: { variant_id: string; qty: number; rate: string }[]; mode: 'cash' | 'upi'; discount?: string; pay?: 'full' | 'part' | 'none'; recv?: string; day?: string }
+
+export function CounterSaleForm({ bill, paidInto, onDone, planId: planProp, vehicle: vehicleProp, prefill }: { bill?: CounterBill; paidInto?: string; onDone: (number?: string, day?: string) => void; planId?: string; vehicle?: string; prefill?: SalePrefill }) {
   const { t, i18n } = useTranslation()
   const qc = useQueryClient()
   const confirm = useConfirm()
@@ -64,14 +68,16 @@ export function CounterSaleForm({ bill, paidInto, onDone, planId: planProp, vehi
   // A NEW bill is kept as a draft (shop, items, rates, payment, discount) until it is saved or cancelled: a refresh, a phone call or a
   // dropped network loses nothing. The action id is kept too, so saving twice after a dead tab can never make two bills.
   // Editing an existing bill is not drafted. account '' = the default for the mode (cash box / company bank).
-  const draft = useDraft<SaleDraft>(`sale:${planProp ?? 'counter'}`, () => ({
+  const draft = useDraft<SaleDraft>(`sale:${planProp ?? 'counter'}`, () => prefill ? ({
+    action: prefill.action, shop: prefill.shop, lines: prefill.lines, mode: prefill.mode, account: '', discount: prefill.discount ?? '', pay: prefill.pay ?? 'full', recv: prefill.recv ?? '',
+  }) : ({
     action: crypto.randomUUID(),
     shop: bill ? { id: bill.shop_id, name: bill.shop, phone: bill.phone, locality: bill.locality, owner_name: bill.owner ?? null } : null,
     lines: (bill?.lines ?? []).map((l) => ({ variant_id: l.variant_id, qty: l.qty, rate: String(l.price_paise / 100) })),
     mode: bill?.mode ?? 'cash', account: paidInto ?? '', discount: bill?.discount_paise ? String(bill.discount_paise / 100) : '',
     pay: bill?.paid_paise != null && bill.paid_paise < bill.total_paise ? (bill.paid_paise === 0 ? 'none' : 'part') : 'full',
     recv: bill?.paid_paise != null && bill.paid_paise > 0 && bill.paid_paise < bill.total_paise ? String(bill.paid_paise / 100) : '',
-  }), { skip: !!bill })
+  }), { skip: !!bill || !!prefill })
   const { action, shop, lines, mode, account, discount } = draft.value
   const pay = draft.value.pay ?? 'full', recv = draft.value.recv ?? ''
   const upd = <K extends keyof SaleDraft>(k: K) => (v: SaleDraft[K] | ((p: SaleDraft[K]) => SaleDraft[K])) =>
@@ -79,7 +85,7 @@ export function CounterSaleForm({ bill, paidInto, onDone, planId: planProp, vehi
   const setShop = upd('shop'), setLines = upd('lines'), setMode = upd('mode'), setAccount = upd('account'), setDiscount = upd('discount')
   const setPay = upd('pay'), setRecv = upd('recv')
   const [today] = useState(() => dayIST(new Date()))
-  const [day, setDay] = useState(() => (bill ? dayIST(bill.at) : today))
+  const [day, setDay] = useState(() => (bill ? dayIST(bill.at) : prefill?.day ?? today))
   const [addingShop, setAddingShop] = useState(false)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<Msg>(null)

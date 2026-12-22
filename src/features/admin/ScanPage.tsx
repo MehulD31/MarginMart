@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Check, FileUp, Plus, ScanLine, Trash2, X, ZoomIn } from 'lucide-react'
+import { Check, FileUp, Link2, Plus, ScanLine, Store, Trash2, X, ZoomIn } from 'lucide-react'
 import { supabase } from '../../shared/api/supabase'
 import { must } from '../../shared/api/db'
 import { formatPaise } from '../../shared/money'
@@ -11,6 +11,9 @@ import { useConfirm } from '../../shared/ui/confirm'
 import { Alert, Empty, PageHeader, Sheet, Skeleton, type Msg } from '../../shared/ui/kit'
 import { checkSlip, confidence, dayPay, lineSum, matchBills, paySplit, nameScore, num, rateFlags, readPage, usualRates, type ReaderInfo, type ScanBill, type ScanFlag, type ScanSlip } from '../../shared/parchiScan.js'
 import { checkRate, priceFlags, type PriceRow } from '../../shared/parchiPrice.js'
+import { aliasKey, autoVariant, buildPrefill, uuidFromHex } from './scanLink'
+import { CounterSaleForm, type SalePrefill } from './CounterSaleForm'
+import { NewShopForm } from './NewShopForm'
 import { filesToPages, sha256 } from './scanFile'
 import { todayIST } from './opsData'
 import type { CounterBill } from './CounterSaleForm'
@@ -20,10 +23,10 @@ import type { CounterBill } from './CounterSaleForm'
 // entered in the app. Saving only RECORDS the scan and sends a Telegram summary; it never creates a bill and never touches stock, khata or money.
 
 /** okPrice: line numbers whose rate the manager confirmed as written (so the price check does not ask again). */
-type Slip = ScanSlip & { key: string; page: number; shopId: string | null; reviewed: boolean; edited: boolean; removed: boolean; okPrice: number[] }
+type Slip = ScanSlip & { key: string; page: number; shopId: string | null; reviewed: boolean; edited: boolean; removed: boolean; okPrice: number[]; entered?: string; paper?: string }
 interface PageRead { n: number; image: string; state: 'wait' | 'reading' | 'done' | 'failed'; note?: string; readers?: ReaderInfo[]; unreadable: string[] }
-interface ShopRow { id: string; name: string; owner_name: string | null; locality: string | null; code: string | null }
-interface SavedBatch { id: string; day: string; file_name: string; slips: number; total_paise: number; matched: number; differ: number; missing: number; extra: number; edited: number; created_at: string }
+interface ShopRow { id: string; name: string; owner_name: string | null; locality: string | null; code: string | null; phone: string | null }
+interface SavedBatch { id: string; day: string; file_name: string; slips: number; total_paise: number; matched: number; differ: number; missing: number; extra: number; edited: number; created_at: string; file_hash: string; pages: number }
 
 const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
 const rup = (n: number | null | undefined) => (n === null || n === undefined ? '' : String(n))
@@ -70,10 +73,22 @@ export default function ScanPage() {
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<Msg>(null)
   const [zoom, setZoom] = useState<number | null>(null)
+  const [entering, setEntering] = useState<{ key: string; prefill: SalePrefill } | null>(null)
+  const [newShopFor, setNewShopFor] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const gen = useRef(0)   // bumped by "Delete this PDF", so a page still being read does not bring the slips back
 
-  const shopsQ = useQuery({ queryKey: ['scan-shops'], queryFn: () => must<ShopRow[]>(supabase.from('shop').select('id, name, owner_name, locality, code').order('name')) })
+  const shopsQ = useQuery({ queryKey: ['scan-shops'], queryFn: () => must<ShopRow[]>(supabase.from('shop').select('id, name, owner_name, locality, code, phone').order('name')) })
   const shops = useMemo(() => shopsQ.data ?? [], [shopsQ.data])
+  const aliasQ = useQuery({ queryKey: ['scan-alias'], queryFn: () => must<{ kind: 'shop' | 'item'; key: string; ref_id: string }[]>(supabase.from('scan_alias').select('kind, key, ref_id')) })
+  const alias = useMemo(() => ({ shop: new Map((aliasQ.data ?? []).filter((a) => a.kind === 'shop').map((a) => [a.key, a.ref_id])), item: new Map((aliasQ.data ?? []).filter((a) => a.kind === 'item').map((a) => [a.key, a.ref_id])) }), [aliasQ.data])
+  const fresh = useRef<{ shops: ShopRow[]; alias: typeof alias; catalog: PriceRow[] }>({ shops, alias, catalog: [] })
+  /** Remembers "this written name = this shop / product" for the next scan (best effort: a failure never blocks the manager). */
+  const remember = (kind: 'shop' | 'item', written: string | null | undefined, ref: string) => {
+    const key = aliasKey(written)
+    if (!key) return
+    void supabase.rpc('scan_alias_set', { p_kind: kind, p_key: key, p_ref: ref }).then(() => qc.invalidateQueries({ queryKey: ['scan-alias'] }))
+  }
   const labels = useMemo(() => {
     const dup = new Map<string, number>(); for (const s of shops) dup.set(s.name, (dup.get(s.name) ?? 0) + 1)
     return new Map(shops.map((s) => [s.id, `${s.name}${s.locality ? ` · ${s.locality}` : ''}${(dup.get(s.name) ?? 0) > 1 ? ` · #${s.code ?? s.id.slice(0, 4)}` : ''}`]))
@@ -90,6 +105,7 @@ export default function ScanPage() {
   /** The reader's flags plus "this rate is not what the item usually costs on these bills". */
   const catQ = useQuery({ queryKey: ['scan-catalog'], queryFn: () => must<PriceRow[]>(supabase.rpc('counter_catalog')), staleTime: 10 * 60_000 })
   const catalog = useMemo(() => catQ.data ?? [], [catQ.data])
+  useEffect(() => { fresh.current = { shops, alias, catalog } }, [shops, alias, catalog])   // read by the page reader, which outlives a render
   /** Price-list queries first (they tolerate normal discounts); the scan's own "usual rate" only for items the price list cannot place. */
   const priceQ = (s: Slip) => priceFlags(s, catalog, s.okPrice)
   const usualQ = (s: Slip) => rateFlags(s, usual).filter((f) => f.line !== undefined && !s.okPrice.includes(f.line) && !checkRate(s.items[f.line].item, s.items[f.line].rate, catalog).known)
@@ -104,7 +120,11 @@ export default function ScanPage() {
   const pay = useMemo(() => dayPay(live), [live])
 
   /** The shop from the list that the written name most likely is: only when clearly the best (so a wrong guess never passes quietly). */
-  const guess = (name: string) => {
+  const guess = (name: string, trustFuzzy = true, written?: string) => {
+    const { shops, alias } = fresh.current
+    const known = alias.shop.get(aliasKey(name)) ?? (written ? alias.shop.get(aliasKey(written)) : undefined); const hit = known ? shops.find((s) => s.id === known) : null
+    if (hit) return hit
+    if (!trustFuzzy) return null
     const sc = shops.map((s) => ({ s, n: Math.max(nameScore(name, s.name), s.owner_name ? nameScore(name, `${s.name} ${s.owner_name}`) : 0) })).sort((a, b) => b.n - a.n)
     return sc[0] && sc[0].n >= 0.8 && (!sc[1] || sc[0].n - sc[1].n >= 0.08) ? sc[0].s : null
   }
@@ -130,8 +150,9 @@ export default function ScanPage() {
   async function readAll(list: PageRead[], only?: number) {
     const todo = list.filter((p) => only === undefined || p.n === only)
     let next = 0, done = 0
+    const g = gen.current
     const worker = async () => {
-      for (let p = todo[next++]; p; p = todo[next++]) {
+      for (let p = todo[next++]; p && g === gen.current; p = todo[next++]) {
         await readOne(p, list.length, () => ++done, todo.length)
       }
     }
@@ -140,18 +161,22 @@ export default function ScanPage() {
   }
 
   async function readOne(p: PageRead, of: number, tick: () => number, count: number) {
+    const g0 = gen.current
     {
       setPages((ps) => ps.map((x) => (x.n === p.n ? { ...x, state: 'reading', note: undefined } : x)))
       setBusy(`Reading page ${p.n} of ${of}…`)
       try {
-        const r = await readPage(post, p.image, { onStatus: (m) => setBusy(`Page ${p.n} of ${of}: ${m}`) })
+        const r = await readPage(post, p.image, { onStatus: (m) => { if (g0 === gen.current) setBusy(`Page ${p.n} of ${of}: ${m}`) } })
+        if (g0 !== gen.current) return
         const mine: Slip[] = r.slips.map((s, i) => {
-          const g = s.shopRoman || s.shop ? guess(s.shopRoman || s.shop) : null
-          return { ...s, key: `${p.n}-${i}-${Date.now()}`, page: p.n, shopId: g?.id ?? null, shopRoman: g ? g.name : s.shopRoman, reviewed: false, edited: false, removed: false, okPrice: [] }
+          const g = s.shopRoman || s.shop ? guess(s.shopRoman || s.shop, !s.alt?.shop, s.shop) : null   // two readers that disagree on the name = the manager picks
+          const items = s.items.map((it) => ({ ...it, variantId: autoVariant(it.item, it.rate, fresh.current.catalog, fresh.current.alias.item) }))
+          return { ...s, items, key: `${p.n}-${i}-${Date.now()}`, paper: s.shopRoman ?? '', page: p.n, shopId: g?.id ?? null, shopRoman: g ? g.name : s.shopRoman, reviewed: false, edited: false, removed: false, okPrice: [] }
         })
         setSlips((l) => [...l.filter((x) => x.page !== p.n), ...mine].sort((a, b) => a.page - b.page))
         setPages((ps) => ps.map((x) => (x.n === p.n ? { ...x, state: 'done', readers: r.readers, unreadable: r.unreadable, note: mine.length ? undefined : 'No bill found on this page' } : x)))
       } catch (e) {
+        if (g0 !== gen.current) return
         const login = e instanceof Error && e.message === 'LOGIN'
         setPages((ps) => ps.map((x) => (x.n === p.n ? { ...x, state: 'failed', note: login ? 'Login again, then retry' : 'AI is busy right now. Tap Retry.' } : x)))
       }
@@ -212,6 +237,52 @@ export default function ScanPage() {
     finally { setSaving(false) }
   }
 
+  /** Throws away an upload that is not saved yet (pages, readings, edits). Nothing was stored, so there is nothing else to clean. */
+  async function discard() {
+    if (!(await confirm({ title: 'Delete this PDF?', confirm: 'Delete', danger: true, body: `The ${pages.length} pages and everything read from them are thrown away. Nothing was saved yet. You can upload the file again.` }))) return
+    gen.current++
+    setSlips([]); setPages([]); setFile(null); setBusy(null); setMsg(null); setEntering(null)
+    if (input.current) input.current.value = ''
+  }
+
+  /** Deletes a saved scan and its page photos. Bills that were entered from it are real bills and stay. */
+  async function removeSaved(h: SavedBatch) {
+    if (!(await confirm({ title: `Delete the scan of ${dmy(h.day)}?`, confirm: 'Delete', danger: true,
+      body: `${h.slips} parchi · ${formatPaise(h.total_paise)}. The scan record and its page photos are deleted. Bills already entered from it stay.` }))) return
+    try {
+      const r = await must<{ day: string; file_hash: string; pages: number }>(supabase.rpc('scan_delete', { p_id: h.id }))
+      const folder = `${r.day}/${r.file_hash.slice(0, 12)}`
+      await supabase.storage.from('scans').remove(Array.from({ length: r.pages }, (_, n) => `${folder}/p${n + 1}.jpg`))
+      setMsg({ kind: 'success', text: 'Scan deleted.' })
+      void qc.invalidateQueries({ queryKey: ['scan-history'] })
+    } catch (e) { setMsg({ kind: 'error', text: errorMessage(t, e) }) }
+  }
+
+  /** Picks the shop for a parchi (typed or from the list) and remembers the written name for the next scan. */
+  const pickShop = (s: Slip, text: string) => {
+    const hit = byLabel.get(text.toLowerCase())
+    patch(s.key, (x) => ({ ...x, shopId: hit?.id ?? null, shopRoman: hit ? hit.name : text }))
+    if (hit) { remember('shop', s.shop, hit.id); remember('shop', s.paper, hit.id) }
+  }
+  const pickProduct = (s: Slip, k: number, id: string) => {
+    setItem(s.key, k, { variantId: id || null })
+    if (id) remember('item', s.items[k].item, id)
+  }
+
+  /** Opens the normal bill form filled in from the parchi. The manager checks it and taps its own Save, so every check of a normal bill applies. */
+  async function enter(s: Slip, i: number) {
+    const shop = shops.find((x) => x.id === s.shopId)
+    if (!shop || !file) { setMsg({ kind: 'warn', text: 'Link the shop first.' }); return }
+    const r = cross.rows[i]
+    if (r?.status === 'amount' && !(await confirm({ title: 'This shop already has a bill', confirm: 'Enter another bill',
+      body: `The app has bill ${r.bill?.number} for ${formatPaise(r.bill?.total_paise ?? 0)} on this day. Enter this parchi as one more bill only if it is a different sale.` }))) return
+    const idx = Number(s.key.split('-')[1])
+    const action = uuidFromHex(await sha256(new TextEncoder().encode(`${file.hash}|${s.page}|${idx}`).buffer as ArrayBuffer))
+    const b = buildPrefill(s, shop, action, day)
+    if ('problem' in b) { setMsg({ kind: 'warn', text: b.problem }); return }
+    setMsg(null); setEntering({ key: s.key, prefill: b.prefill })
+  }
+
   const chip = (s: Slip, i: number) => {
     const r = cross.rows[i]; const c = conf(s)
     return (<>
@@ -241,7 +312,7 @@ export default function ScanPage() {
       {busy && <div className="card" role="status"><ScanLine size={16} aria-hidden="true" /> {busy}</div>}
 
       {pages.length > 0 && (
-        <div className="row-between" style={{ gap: 10, flexWrap: 'wrap' }}>
+        <div className="row-between scan-bar" style={{ gap: 10, flexWrap: 'wrap' }} data-testid="scan-bar">
           <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
             <span className="badge badge-blue">{live.length} parchi · ₹{total.toLocaleString('en-IN')}</span>
             <span className="badge badge-green">{counts.match} match</span>
@@ -250,10 +321,11 @@ export default function ScanPage() {
             {cross.extra.length > 0 && <span className="badge badge-amber">{cross.extra.length} app bills with no parchi</span>}
             {needCheck > 0 && <span className="badge badge-amber">{needCheck} to check</span>}
           </div>
-          <div className="row" style={{ gap: 8 }}>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn-sm" onClick={() => setSlips((l) => l.map((s) => (conf(s) === 'ok' && !dateOff(s) ? { ...s, reviewed: true } : s)))}>Mark clean ones checked</button>
             <button type="button" className="primary" disabled={!!busy || saving || !live.length || needCheck > 0 || !file} onClick={() => void save()} data-testid="scan-save">
               <Check size={16} aria-hidden="true" />{saving ? 'Saving…' : needCheck ? `Check ${needCheck} more` : 'Save scan'}</button>
+            <button type="button" className="danger" disabled={saving} onClick={() => void discard()} data-testid="scan-discard"><Trash2 size={16} aria-hidden="true" /> Delete this PDF</button>
           </div>
         </div>)}
 
@@ -282,7 +354,10 @@ export default function ScanPage() {
           <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
             <label className="field"><span>Shop {s.shop && <span className="hint">(paper: {s.shop})</span>}</span>
               <input list="scan-shops" value={s.shopId ? (labels.get(s.shopId) ?? '') : (s.shopRoman ?? '')} placeholder="Type or pick the shop" data-testid="scan-shop"
-                onChange={(e) => { const hit = byLabel.get(e.target.value.toLowerCase()); patch(s.key, (x) => ({ ...x, shopId: hit?.id ?? null, shopRoman: hit ? hit.name : e.target.value })) }} /></label>
+                onChange={(e) => pickShop(s, e.target.value)} />
+              {s.shopId ? <span className="badge badge-green" data-testid="scan-linked" style={{ alignSelf: 'flex-start' }}><Link2 size={12} aria-hidden="true" /> Linked to a shop in the app</span>
+                : <span className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}><span className="badge badge-amber" data-testid="scan-unlinked">Not linked: pick from the list</span>
+                  <button type="button" className="btn-sm" onClick={() => setNewShopFor(s.key)}><Store size={14} aria-hidden="true" /> Add as new shop</button></span>}</label>
             <label className="field"><span>Bill no.</span><input value={s.billNo ?? ''} onChange={(e) => patch(s.key, (x) => ({ ...x, billNo: e.target.value.slice(0, 12) || null }))} /></label>
             <label className="field"><span>Date (dd/mm/yy)</span><DateBox value={s.date} onCommit={(d) => patch(s.key, (x) => ({ ...x, date: d }))} /></label>
             <label className="field"><span>How paid</span>
@@ -297,7 +372,10 @@ export default function ScanPage() {
             <tbody>{s.items.map((it, k) => {
               const bad = flagsOf(s).some((f) => f.line === k)
               return (<tr key={k} style={bad ? { background: '#fffbeb' } : undefined}>
-                <td><input aria-label="Item" value={it.item} style={{ minWidth: 110 }} onChange={(e) => setItem(s.key, k, { item: e.target.value })} /></td>
+                <td><input aria-label="Item" value={it.item} style={{ minWidth: 110 }} onChange={(e) => setItem(s.key, k, { item: e.target.value })} />
+                  <select aria-label="Product" data-testid="scan-product" value={it.variantId ?? ''} style={{ marginTop: 4, minWidth: 140, maxWidth: 220 }} onChange={(e) => pickProduct(s, k, e.target.value)}>
+                    <option value="">{it.variantId === undefined || it.variantId === null ? 'Pick the product…' : ''}</option>
+                    {catalog.filter((c) => c.variant_id).map((c) => <option key={c.variant_id} value={c.variant_id}>{c.label}</option>)}</select></td>
                 <td className="num"><NumBox label="Qty" value={it.qty} onCommit={(n) => setItem(s.key, k, { qty: n })} /></td>
                 <td className="num"><NumBox label="Rate" value={it.rate} onCommit={(n) => setItem(s.key, k, { rate: n })} /></td>
                 <td className="num"><NumBox label="Amount" wide value={it.amount} onCommit={(n) => setItem(s.key, k, { amount: n })} /></td>
@@ -322,6 +400,8 @@ export default function ScanPage() {
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className={s.reviewed ? 'btn-sm' : 'btn-sm primary'} onClick={() => setSlips((l) => l.map((x) => (x.key === s.key ? { ...x, reviewed: !x.reviewed } : x)))} data-testid="scan-checked">
               <Check size={14} aria-hidden="true" /> {s.reviewed ? 'Checked (tap to undo)' : 'I checked this'}</button>
+            {s.entered ? <span className="badge badge-green" data-testid="scan-entered">Entered as bill {s.entered}</span>
+              : cross.rows[i]?.status !== 'match' && <button type="button" className="btn-sm primary" data-testid="scan-enter" disabled={!!busy || saving} onClick={() => void enter(s, i)}>Enter as parchi</button>}
             <button type="button" className="btn-sm" onClick={() => setSlips((l) => l.map((x) => (x.key === s.key ? { ...x, removed: true } : x)))}><X size={14} aria-hidden="true" /> Not a parchi / remove</button>
           </div>
         </div>))}
@@ -341,10 +421,27 @@ export default function ScanPage() {
             <div key={h.id} className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
               <span>{dmy(h.day)} · {h.slips} parchi · {formatPaise(h.total_paise)}</span>
               <span className="row" style={{ gap: 6 }}><span className="badge badge-green">{h.matched} match</span>
-                {h.differ + h.missing > 0 && <span className="badge badge-red">{h.differ + h.missing} differ</span>}{h.extra > 0 && <span className="badge badge-amber">{h.extra} no parchi</span>}</span>
+                {h.differ + h.missing > 0 && <span className="badge badge-red">{h.differ + h.missing} differ</span>}{h.extra > 0 && <span className="badge badge-amber">{h.extra} no parchi</span>}
+                <button type="button" className="icon-btn" aria-label={`Delete the scan of ${dmy(h.day)}`} data-testid="scan-del-saved" onClick={() => void removeSaved(h)}><Trash2 size={14} aria-hidden="true" /></button></span>
             </div>))}
         </div>)}
 
+      <Sheet open={!!entering} title="Enter as parchi" onClose={() => setEntering(null)} wide>
+        {entering && <CounterSaleForm key={entering.key} prefill={entering.prefill} onDone={(number) => {
+          const k = entering.key
+          setEntering(null)
+          if (number) { setSlips((l) => l.map((x) => (x.key === k ? { ...x, entered: number } : x))); void qc.invalidateQueries({ queryKey: ['scan-bills'] }) }
+        }} />}
+      </Sheet>
+      <Sheet open={newShopFor !== null} title="Add a new shop" onClose={() => setNewShopFor(null)}>
+        {newShopFor !== null && (() => {
+          const cur = slips.find((x) => x.key === newShopFor)
+          return <NewShopForm initialName={cur?.shopRoman || cur?.shop || ''} onCancel={() => setNewShopFor(null)} onDone={(sh) => {
+            if (cur) { patch(cur.key, (x) => ({ ...x, shopId: sh.id, shopRoman: sh.name })); remember('shop', cur.shop, sh.id); remember('shop', cur.paper, sh.id) }
+            setNewShopFor(null); void qc.invalidateQueries({ queryKey: ['scan-shops'] })
+          }} />
+        })()}
+      </Sheet>
       <Sheet open={zoom !== null} title={`Page ${zoom ?? ''}`} onClose={() => setZoom(null)} wide>
         {zoom !== null && pages[zoom - 1] && <img src={pages[zoom - 1].image} alt={`Parchi page ${zoom}`} style={{ width: '100%', height: 'auto', borderRadius: 8 }} />}
       </Sheet>

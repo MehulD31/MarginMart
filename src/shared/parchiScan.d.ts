@@ -1,5 +1,5 @@
 // Types for parchiScan.js (plain JS so the Vercel function api/scan-parchi.js can import it too).
-export interface ScanLine { item: string; qty: number | null; unit: string | null; rate: number | null; amount: number | null; doubt: boolean }
+export interface ScanLine { item: string; qty: number | null; unit: string | null; rate: number | null; amount: number | null; doubt: boolean; variantId?: string | null }
 export interface ScanFlag { code: string; line?: number; msg: string; suggest?: number }
 export interface ScanSlip {
   billNo: string | null; date: string | null; paidAmount: number | null; balance: number | null; payment: 'cash' | 'online' | 'credit' | null

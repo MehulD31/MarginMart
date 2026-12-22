@@ -1154,3 +1154,7 @@ dialog::backdrop { background: rgb(15 23 42 / 0.45); backdrop-filter: blur(3px);
 .dot-past { background: #94a3b8; }
 .fleet-missed { display: grid; gap: 6px; margin-top: 10px; max-height: 320px; overflow: auto; }
 .fleet-missed li { padding: 6px 8px; border-radius: 8px; background: var(--line-2, #f8fafc); }
+
+/* Scan parchis: Save / Delete stay in view while the manager scrolls through the slips (below the phone header). */
+.scan-bar { position: sticky; top: 0; z-index: 6; background: var(--surface); padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.06); }
+@media (max-width: 959px) { .scan-bar { top: calc(var(--header-h) + 6px); } }
