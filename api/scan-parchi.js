@@ -29,6 +29,8 @@ Rules, follow exactly:
 8. "item": the Description as written (Roman letters if it is Hindi, e.g. "Sting"), "unit" only if written (peti, case, pcs, kg).
 9. If the page holds several bills, return one slip each, top to bottom. Do not merge or split shops.
 10. "doubt" (slip level): short notes on anything unclear, e.g. "shop name blurred".
+11. This writer's digit 4 is open at the top and often looks like "h", "H", "1" or "L". In Qty, Rate, Amount and Total, read such a mark as 4 when that makes qty x rate = amount and the lines add up to the total (for example rate 140, not 110 or 1110). Before you answer, check every line: if only a different reading of an ambiguous mark makes qty x rate = amount, use that reading and set "doubt": true on that line.
+12. In Description, "400" (the 400 ml bottle) is very common and is often misread as HOO, H00, M00, 100, 700 or 1100. When the item starts with such a mark followed by two round zeros, write it as "400". Letters in brackets are flavours: P = Pepsi, D = Dew, M = Mirinda, Mix = mixed. "A.F" = Aquafina, "Kashar" or "Kesor" = Kesar Badam, "Nibos" or "Niboos" = Nimbooz.
 
 Return ONLY JSON of this shape:
 {"slips": [{"bill_no": "", "date": null, "shop": "", "shop_roman": "", "items": [{"item": "", "qty": 0, "unit": null, "rate": 0, "amount": 0, "doubt": false}], "total": 0, "paid_amount": null, "balance": null, "balance_text": null, "paid": null, "note": null, "doubt": []}], "page_total": null, "unreadable": []}
