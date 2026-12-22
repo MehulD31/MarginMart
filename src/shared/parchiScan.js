@@ -213,7 +213,7 @@ export function rateFlags(slip, usual) {
   const f = []
   slip.items.forEach((i, n) => {
     const u = usual.get(itemKey(i.item))
-    if (u && i.rate !== null && Math.abs(i.rate - u.rate) > 1) f.push({ code: 'rate_unusual', line: n, msg: `Line ${n + 1}: ${i.item || 'item'} is usually ₹${u.rate} on these bills, written ₹${i.rate}` })
+    if (u && i.rate !== null && Math.abs(i.rate - u.rate) > 1) f.push({ code: 'rate_unusual', line: n, suggest: u.rate, msg: `Line ${n + 1}: ${i.item || 'item'} is usually ₹${u.rate} on these bills, written ₹${i.rate}` })
   })
   return f
 }

@@ -9,7 +9,8 @@ import { errorMessage } from '../../shared/ui/errors'
 import { DateField } from '../../shared/ui/DateField'
 import { useConfirm } from '../../shared/ui/confirm'
 import { Alert, Empty, PageHeader, Sheet, Skeleton, type Msg } from '../../shared/ui/kit'
-import { checkSlip, confidence, matchBills, nameScore, num, rateFlags, readPage, usualRates, type ReaderInfo, type ScanBill, type ScanSlip } from '../../shared/parchiScan.js'
+import { checkSlip, confidence, lineSum, matchBills, nameScore, num, rateFlags, readPage, usualRates, type ReaderInfo, type ScanBill, type ScanFlag, type ScanSlip } from '../../shared/parchiScan.js'
+import { checkRate, priceFlags, type PriceRow } from '../../shared/parchiPrice.js'
 import { filesToPages, sha256 } from './scanFile'
 import { todayIST } from './opsData'
 import type { CounterBill } from './CounterSaleForm'
@@ -18,7 +19,8 @@ import type { CounterBill } from './CounterSaleForm'
 // (api/scan-parchi.js), every number is checked (src/shared/parchiScan.js), the manager fixes what is wrong, and the result is compared with the bills already
 // entered in the app. Saving only RECORDS the scan and sends a Telegram summary; it never creates a bill and never touches stock, khata or money.
 
-type Slip = ScanSlip & { key: string; page: number; shopId: string | null; reviewed: boolean; edited: boolean; removed: boolean }
+/** okPrice: line numbers whose rate the manager confirmed as written (so the price check does not ask again). */
+type Slip = ScanSlip & { key: string; page: number; shopId: string | null; reviewed: boolean; edited: boolean; removed: boolean; okPrice: number[] }
 interface PageRead { n: number; image: string; state: 'wait' | 'reading' | 'done' | 'failed'; note?: string; readers?: ReaderInfo[]; unreadable: string[] }
 interface ShopRow { id: string; name: string; owner_name: string | null; locality: string | null; code: string | null }
 interface SavedBatch { id: string; day: string; file_name: string; slips: number; total_paise: number; matched: number; differ: number; missing: number; extra: number; edited: number; created_at: string }
@@ -86,8 +88,13 @@ export default function ScanPage() {
   const cross = useMemo(() => matchBills(live, bills), [live, bills])
   const usual = useMemo(() => usualRates(live), [live])
   /** The reader's flags plus "this rate is not what the item usually costs on these bills". */
-  const flagsOf = (s: Slip) => [...s.flags, ...rateFlags(s, usual)]
-  const conf = (s: Slip) => { const c = confidence(s); return c === 'ok' && rateFlags(s, usual).length ? 'check' : c }
+  const catQ = useQuery({ queryKey: ['scan-catalog'], queryFn: () => must<PriceRow[]>(supabase.rpc('counter_catalog')), staleTime: 10 * 60_000 })
+  const catalog = useMemo(() => catQ.data ?? [], [catQ.data])
+  /** Price-list queries first (they tolerate normal discounts); the scan's own "usual rate" only for items the price list cannot place. */
+  const priceQ = (s: Slip) => priceFlags(s, catalog, s.okPrice)
+  const usualQ = (s: Slip) => rateFlags(s, usual).filter((f) => f.line !== undefined && !s.okPrice.includes(f.line) && !checkRate(s.items[f.line].item, s.items[f.line].rate, catalog).known)
+  const flagsOf = (s: Slip): ScanFlag[] => [...s.flags, ...priceQ(s), ...usualQ(s)]
+  const conf = (s: Slip) => { const c = confidence(s); return c === 'ok' && (priceQ(s).length || usualQ(s).length) ? 'check' : c }
   /** A date on the paper that is not the chosen day (a misread digit, or an older slip in the pile): the manager must look. */
   const dateOff = (s: Slip) => !!s.date && s.date !== day
   const needCheck = live.filter((s) => (conf(s) !== 'ok' || dateOff(s)) && !s.reviewed).length
@@ -106,7 +113,17 @@ export default function ScanPage() {
     const n = fn(s)
     return { ...n, edited: true, flags: checkSlip(n), alt: n.alt }
   }))
-  const setItem = (key: string, i: number, p: Partial<Slip['items'][number]>) => patch(key, (s) => ({ ...s, items: s.items.map((x, k) => (k === i ? { ...x, ...p, doubt: false } : x)) }))
+  const setItem = (key: string, i: number, p: Partial<Slip['items'][number]>) => patch(key, (s) => ({ ...s, items: s.items.map((x, k) => (k === i ? { ...x, ...p, doubt: false } : x)),
+    okPrice: p.rate !== undefined || p.item !== undefined ? s.okPrice.filter((n) => n !== i) : s.okPrice }))   // a changed rate has to be confirmed again
+  /** "Use the list price": the rate becomes the price and the amount follows (qty × rate), so the line adds up again. */
+  const takeListPrice = (key: string, i: number, rate: number) => patch(key, (s) => {
+    const items = s.items.map((x, k) => (k === i ? { ...x, rate, amount: x.qty !== null ? Math.round(x.qty * rate * 100) / 100 : x.amount, doubt: false } : x))
+    const before = lineSum(s), after = lineSum({ items })
+    // the written total was the sum of the lines, so it moves with the corrected line (a total that was already off is left for the manager)
+    const total = s.total !== null && before !== null && after !== null && Math.abs(s.total - before) <= 1 ? after : s.total
+    return { ...s, okPrice: s.okPrice.filter((n) => n !== i), items, total }
+  })
+  const keepRate = (key: string, i: number) => patch(key, (s) => ({ ...s, okPrice: [...new Set([...s.okPrice, i])] }))
 
   /** Reads the pages two at a time (four AI calls at once is about what the free key allows); one page when retrying. */
   async function readAll(list: PageRead[], only?: number) {
@@ -129,7 +146,7 @@ export default function ScanPage() {
         const r = await readPage(post, p.image, { onStatus: (m) => setBusy(`Page ${p.n} of ${of}: ${m}`) })
         const mine: Slip[] = r.slips.map((s, i) => {
           const g = s.shopRoman || s.shop ? guess(s.shopRoman || s.shop) : null
-          return { ...s, key: `${p.n}-${i}-${Date.now()}`, page: p.n, shopId: g?.id ?? null, shopRoman: g ? g.name : s.shopRoman, reviewed: false, edited: false, removed: false }
+          return { ...s, key: `${p.n}-${i}-${Date.now()}`, page: p.n, shopId: g?.id ?? null, shopRoman: g ? g.name : s.shopRoman, reviewed: false, edited: false, removed: false, okPrice: [] }
         })
         setSlips((l) => [...l.filter((x) => x.page !== p.n), ...mine].sort((a, b) => a.page - b.page))
         setPages((ps) => ps.map((x) => (x.n === p.n ? { ...x, state: 'done', readers: r.readers, unreadable: r.unreadable, note: mine.length ? undefined : 'No bill found on this page' } : x)))
@@ -271,11 +288,18 @@ export default function ScanPage() {
                 <td className="num"><NumBox label="Qty" value={it.qty} onCommit={(n) => setItem(s.key, k, { qty: n })} /></td>
                 <td className="num"><NumBox label="Rate" value={it.rate} onCommit={(n) => setItem(s.key, k, { rate: n })} /></td>
                 <td className="num"><NumBox label="Amount" wide value={it.amount} onCommit={(n) => setItem(s.key, k, { amount: n })} /></td>
-                <td className="actions"><button type="button" className="icon-btn" aria-label="Remove line" onClick={() => patch(s.key, (x) => ({ ...x, items: x.items.filter((_, j) => j !== k) }))}><Trash2 size={14} aria-hidden="true" /></button></td>
+                <td className="actions"><button type="button" className="icon-btn" aria-label="Remove line" onClick={() => patch(s.key, (x) => ({ ...x, items: x.items.filter((_, j) => j !== k), okPrice: x.okPrice.filter((n) => n !== k).map((n) => (n > k ? n - 1 : n)) }))}><Trash2 size={14} aria-hidden="true" /></button></td>
               </tr>)
             })}</tbody></table></div>
           <button type="button" className="btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => patch(s.key, (x) => ({ ...x, items: [...x.items, { item: '', qty: null, unit: null, rate: null, amount: null, doubt: false }] }))}><Plus size={14} aria-hidden="true" /> Add line</button>
-          {flagsOf(s).length > 0 && <ul className="cell-sub" style={{ margin: 0, paddingLeft: 18, color: 'var(--warn)' }}>{flagsOf(s).map((f, k) => <li key={k}>{f.msg}</li>)}</ul>}
+          {flagsOf(s).length > 0 && <ul className="cell-sub" style={{ margin: 0, paddingLeft: 18, color: 'var(--warn)' }}>{flagsOf(s).map((f, k) => (
+            <li key={k}>{f.msg}
+              {f.line !== undefined && f.suggest !== undefined && (f.code === 'price_list' || f.code === 'rate_unusual') && (
+                <span className="row" style={{ gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
+                  <button type="button" className="btn-sm" data-testid="scan-use-price" onClick={() => takeListPrice(s.key, f.line!, f.suggest!)}>Use ₹{f.suggest}</button>
+                  <button type="button" className="btn-sm" data-testid="scan-keep-price" onClick={() => keepRate(s.key, f.line!)}>Keep ₹{s.items[f.line]?.rate} (I confirm)</button>
+                </span>)}
+            </li>))}</ul>}
           {s.alt && <p className="cell-sub" style={{ margin: 0 }}>The second reader saw: {[s.alt.shop && `shop ${s.alt.shop}`, s.alt.billNo !== undefined && `bill no ${s.alt.billNo ?? '?'}`, s.alt.total !== undefined && `total ${s.alt.total ?? '?'}`,
             s.alt.lines !== undefined && `${s.alt.lines} lines`, ...Object.entries(s.alt.items ?? {}).map(([k, v]) => `line ${Number(k) + 1}: ${Object.entries(v).map(([a, b]) => `${a} ${b ?? '?'}`).join(', ')}`)].filter(Boolean).join(' · ')}</p>}
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
