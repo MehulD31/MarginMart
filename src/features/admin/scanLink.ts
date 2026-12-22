@@ -117,6 +117,12 @@ export function billArgs(p: SalePrefill, o: { planId?: string | null; today: str
     args: { ...base, p_mode: p.mode, p_account: null, p_received: received } }
 }
 
+/** Came back from the parchis (owner, 22 Dec 2026): every case on the truck that has no parchi came back. Same rule as the Came back screen's
+ *  "all came back" (loaded − delivered − billed), rounded the way the database checks it. */
+export function cameBack(items: { variant_id: string; loaded: number; delivered: number; billed: number }[]) {
+  return items.filter((i) => i.loaded > 0).map((i) => ({ variant_id: i.variant_id, qty: Math.max(0, Math.round((i.loaded - i.delivered - i.billed) * 1e6) / 1e6) }))
+}
+
 /** Truck stock check over all the new bills together: variant -> pieces short (only the short ones). */
 export function truckShort(bills: { lines: { variant_id: string; qty: number }[] }[], left: Map<string, number>): Map<string, number> {
   const need = new Map<string, number>()

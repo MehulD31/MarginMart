@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aliasKey, autoVariant, billArgs, buildPrefill, fromBill, learnItems, restAction, truckShort, uuidFromHex } from './scanLink'
+import { aliasKey, autoVariant, billArgs, cameBack, buildPrefill, fromBill, learnItems, restAction, truckShort, uuidFromHex } from './scanLink'
 
 const cat = [
   { variant_id: 'v-tetra', label: 'Slice Tetra 125 ml', trade_paise: 31500 },
@@ -95,5 +95,11 @@ describe('a parchi becomes a bill', () => {
   it('the UPI part has its own fixed action id', () => {
     const a = '0123abcd-4567-4ef0-89ab-cdef01234567'
     expect(restAction(a)).toBe(restAction(a)); expect(restAction(a)).not.toBe(a)
+  })
+})
+describe('came back from the parchis', () => {
+  it('is what the truck took minus what was sold, never below zero', () => {
+    expect(cameBack([{ variant_id: 'a', loaded: 10, delivered: 1, billed: 6.5 }, { variant_id: 'b', loaded: 2, delivered: 0, billed: 2 }, { variant_id: 'c', loaded: 0, delivered: 0, billed: 0 }, { variant_id: 'd', loaded: 1, delivered: 0, billed: 1.2 }]))
+      .toEqual([{ variant_id: 'a', qty: 2.5 }, { variant_id: 'b', qty: 0 }, { variant_id: 'd', qty: 0 }])
   })
 })

@@ -24,6 +24,7 @@ export function scanSummaryText(batch, slips) {
     if (corrected.length) L.push(`✏️ ${corrected.length} parchi app ke bill se theek kiye (app ki rakam sahi maani)`)
     if (made.length) L.push(`🆕 ${made.length} naye bill bane, kul ${rs(made.reduce((a, s) => a + Number(s.total_paise ?? 0), 0))}`)
   } else if (batch.matched) L.push('', `✅ ${batch.matched} parchi app ke bill se mile`)
+  if (batch.trip_note) L.push(`🚚 ${batch.trip_note}`)
   if (differ.length) {
     L.push('', `⚠️ Rakam alag (${differ.length}):`)
     for (const s of differ.slice(0, 8)) L.push(`• ${name(s)}: parchi ${rs(s.total_paise)}, app ${s.bill_number ?? ''} ${rs(s.bill_total_paise)}`)

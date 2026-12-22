@@ -11,7 +11,7 @@ import { useConfirm } from '../../shared/ui/confirm'
 import { Alert, Empty, PageHeader, Sheet, Skeleton, type Msg } from '../../shared/ui/kit'
 import { checkSlip, confidence, dayPay, lineSum, matchBills, paySplit, nameScore, num, rateFlags, readPage, usualRates, type ReaderInfo, type ScanBill, type ScanFlag, type ScanSlip } from '../../shared/parchiScan.js'
 import { checkRate, priceFlags, type PriceRow } from '../../shared/parchiPrice.js'
-import { aliasKey, autoVariant, billArgs, buildPrefill, fromBill, learnItems, restAction, truckShort, uuidFromHex, type AppBill } from './scanLink'
+import { aliasKey, autoVariant, billArgs, cameBack, buildPrefill, fromBill, learnItems, restAction, truckShort, uuidFromHex, type AppBill } from './scanLink'
 import { ChequeFields } from './ChequeFields'
 import { CHEQUE_KEYS, chequeProblem, emptyCheque, type ChequeDraft } from './cheque'
 import { useTripDetail } from './trips'
@@ -239,6 +239,7 @@ export default function ScanPage() {
       if (low >= 0) return { problem: `Line ${low + 1}: rate ₹${b.prefill.lines[low].rate} is too low.` }
       if (b.prefill.mode === 'cheque') { const c = chequeProblem(s.cheque ?? emptyCheque(today), today); if (c) return { problem: `Cheque: ${t(c)}` } }
       if (vehicle && tripQ.isLoading) return { problem: `Looking up ${vehicle}'s loading…` }
+      if (trip && tripD.data?.plan.status === 'closed') return { problem: `${vehicle}'s trip of ${dmy(day)} is closed. Reopen it on the Loading page, then Save.` }
       if (vehicle && !trip) return { problem: `${vehicle} has no loading on ${dmy(day)}. Make the loading first, or choose "No vehicle".` }
       return b
     })
@@ -253,7 +254,7 @@ export default function ScanPage() {
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps -- isNew reads live/cross, listed here
-  }, [live, cross, shops, day, today, vehicle, trip, tripQ.isLoading, truckLeft, labelOf, t])
+  }, [live, cross, shops, day, today, vehicle, trip, tripQ.isLoading, tripD.data, truckLeft, labelOf, t])
   const toFix = plans.filter((p) => p && 'problem' in p).length
   const toMake = plans.filter((p) => p && 'prefill' in p) as { prefill: SalePrefill }[]
   const makeTotal = toMake.reduce((a, p) => a + p.prefill.lines.reduce((x, l) => x + l.qty * Number(l.rate), 0) - Number(p.prefill.discount || 0), 0)
@@ -363,6 +364,7 @@ export default function ScanPage() {
     if (!(await confirm({ title: `Save this scan${vehicle ? ` of ${vehicle}` : ''} (${live.length} parchi)?`, confirm: toMake.length ? `Save and make ${toMake.length} bills` : 'Save',
       body: [`${dmy(day)}.`, nMatch && `${nMatch} already in the app.`, nCorrect && `${nCorrect} have another amount in the app: the scan takes the app bill (it is right).`,
         toMake.length && `${toMake.length} new bills will be made, ${formatPaise(Math.round(makeTotal * 100))}, ${trip ? `on ${vehicle}'s loading (stock comes off that truck)` : 'as counter bills'}. Stock, khata and money change for them.`,
+        trip && !tripD.data?.plan.unloaded_at && `${vehicle}'s Came back is not counted yet: whatever has no parchi will be set as came back (kept on the truck).`,
         cross.extra.length && `${cross.extra.length} app bills have no parchi.`].filter(Boolean).join(' ') }))) return
     setSaving(true); setMsg(null)
     let work = live
@@ -404,6 +406,24 @@ export default function ScanPage() {
         for (const k of ['counter-sales', 'stock', 'trip-detail', 'trip-board', 'khata', ...CHEQUE_KEYS]) void qc.invalidateQueries({ queryKey: [k] })
       }
       setBusy(null); refreshMoney(qc)
+      // 3b. the truck's Came back (owner, 22 Dec 2026: "came back should also change"): not counted yet = what has no parchi came back and
+      // stays on the truck for its next trip (the Came back screen's default). Already counted = left alone; cases sold with no parchi are reported.
+      let tripNote: string | null = null
+      if (trip) {
+        const d = await must<{ plan: { status: string; unloaded_at: string | null }; items: { variant_id: string; loaded: number; delivered: number; billed: number; left: number }[] }>(supabase.rpc('trip_detail', { p_plan: trip.id }))
+        if (!d.plan.unloaded_at && (d.plan.status === 'loaded' || d.plan.status === 'out')) {
+          setBusy(`Setting ${vehicle}'s Came back…`)
+          const back = cameBack(d.items)
+          const n = Math.round(back.reduce((a, x) => a + x.qty, 0) * 100) / 100
+          const u = await supabase.rpc('trip_unload', { p_plan: trip.id, p_returned: back, p_keep: true })
+          if (u.error) throw new Error(`The bills are made, but ${vehicle}'s Came back could not be set: ${errorMessage(t, u.error)}. Set it on the Loading page.`)
+          tripNote = `${vehicle}: Came back parchi se set hua, ${n} case wapas (truck par hi rakhe)`
+        } else {
+          const left = Math.round(d.items.reduce((a, x) => a + Math.max(0, x.left), 0) * 100) / 100
+          tripNote = left > 0 ? `${vehicle}: ${left} case bik gaye par parchi nahi mili, Loading page par check karo` : `${vehicle}: har case ka bill ya wapsi hai`
+        }
+        for (const k of ['trip-detail', 'trip-board', 'stock']) void qc.invalidateQueries({ queryKey: [k] })
+      }
       // 4. the scan record + Telegram
       const outcome = (s: Slip, i: number) => (s.made || s.entered ? 'made' : inApp[i] ? (cross.rows[i].status === 'amount' ? 'corrected' : 'matched') : null)
       const row = (s: Slip, i: number) => {
@@ -417,10 +437,11 @@ export default function ScanPage() {
           bill_total_paise: r.bill?.total_paise ?? null, ...(() => { const p = paySplit(s); return { pay_mode: p.mode, cash_paise: paise(p.cash), online_paise: paise(p.online), credit_paise: paise(p.credit), cheque_paise: paise(p.cheque) } })(), edited: s.edited, reviewed: s.reviewed || conf(s) === 'ok', flags: flagsOf(s) } }) }))
       if (res.repeat) setMsg({ kind: 'warn', text: 'This file was already saved. Nothing changed.' })
       else {
+        if (tripNote) await supabase.rpc('scan_note', { p_id: res.id, p_note: tripNote })   // one line for the Telegram summary; best effort
         const { data } = await supabase.auth.getSession()
         const n = await fetch('/api/scan-parchi', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session?.access_token ?? ''}` }, body: JSON.stringify({ notify: res.id }) })
           .then((r) => r.json()).catch(() => null)
-        setMsg({ kind: 'success', text: `Saved. ${n?.sent ? 'Summary sent to the Telegram group.' : 'Telegram summary could not be sent.'}` })
+        setMsg({ kind: 'success', text: `Saved.${tripNote ? ' ' + tripNote + '.' : ''} ${n?.sent ? 'Summary sent to the Telegram group.' : 'Telegram summary could not be sent.'}` })
         setSlips([]); setPages([]); setFile(null); void clearScanDraft()
         void qc.invalidateQueries({ queryKey: ['scan-history'] })
       }
@@ -593,7 +614,7 @@ export default function ScanPage() {
               <ChequeFields value={s.cheque ?? emptyCheque(today)} today={today} shopId={s.shopId} showErrors
                 onChange={(c) => setSlips((l) => l.map((x) => (x.key === s.key ? { ...x, cheque: { ...(x.cheque ?? emptyCheque(today)), ...c } } : x)))} /></div>)}
           {plans[i] && 'problem' in plans[i]! && <p className="alert alert-error" role="status" style={{ margin: 0 }} data-testid="scan-fix">To make this bill: {(plans[i] as { problem: string }).problem}</p>}
-          {plans[i] && 'prefill' in plans[i]! && <p className="cell-sub" style={{ margin: 0, color: 'var(--ok, #15803d)' }} data-testid="scan-ready">Ready: Save makes this bill{trip ? ` on ${vehicle}'s loading` : ' (counter bill)'}.</p>}
+          {plans[i] && 'prefill' in plans[i]! && <p className="cell-sub" style={{ margin: 0, color: 'var(--ok, #15803d)' }} data-testid="scan-ready">Ready: Save makes this bill{trip ? ` on ${vehicle}'s loading` : ' (counter bill)'}{(() => { const p = plans[i] as { prefill: SalePrefill }; return p.prefill.discount ? `, with ₹${p.prefill.discount} discount (paper total is less than the lines)` : '' })()}.</p>}
           {flagsOf(s).length > 0 && <ul className="cell-sub" style={{ margin: 0, paddingLeft: 18, color: 'var(--warn)' }}>{flagsOf(s).map((f, k) => (
             <li key={k}>{f.msg}
               {f.code === 'sum_mismatch' && f.suggest !== undefined && (

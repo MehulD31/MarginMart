@@ -1,3 +1,4 @@
+import { TripScanBook } from './TripScanBook'
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { DayPicker } from './DayPicker'
@@ -287,6 +288,7 @@ function TripView({ planId, step, onStep, onBack }: { planId: string; step: Step
       <Alert msg={msg} />
       {cur === 'load' && <LoadStep d={d} onDone={(m) => onBack(m)} />}
       {cur === 'unload' && <UnloadStep d={d} onDone={(m) => { setMsg(m); onStep('bills') }} />}
+      {cur === 'bills' && <TripScanBook date={d.plan.date} vehicle={d.plan.vehicle} />}
       {cur === 'bills' && <BillsStep d={d} onGoClose={() => onStep('close')} />}
       {cur === 'close' && <CloseStep d={d} onUnload={() => onStep('unload')} onBills={() => onStep('bills')} onDone={(m) => onBack(m)} />}
     </section>
