@@ -10,8 +10,10 @@ export function scanSummaryText(batch, slips) {
   L.push(`${batch.slips} parchi (${batch.pages} page), kul ${rs(batch.total_paise)}${batch.edited ? `, manager ne ${batch.edited} jagah sudhaar kiya` : ''}`)
   const differ = slips.filter((s) => s.status === 'amount'), missing = slips.filter((s) => s.status === 'missing'), unread = slips.filter((s) => s.status === 'unread')
   const extra = Array.isArray(batch.extra_bills) ? batch.extra_bills : []
-  if (Number(batch.cash_paise) || Number(batch.online_paise) || Number(batch.credit_paise)) {
-    L.push('', `💵 Cash: ${rs(batch.cash_paise)}`, `📱 Online: ${rs(batch.online_paise)}`, `🧾 Baki (udhar): ${rs(batch.credit_paise)}`)
+  if (Number(batch.cash_paise) || Number(batch.online_paise) || Number(batch.credit_paise) || Number(batch.cheque_paise)) {
+    L.push('', `💵 Cash: ${rs(batch.cash_paise)}`, `📱 Online: ${rs(batch.online_paise)}`)
+    if (Number(batch.cheque_paise)) L.push(`🏦 Cheque: ${rs(batch.cheque_paise)}`)
+    L.push(`🧾 Baki (udhar): ${rs(batch.credit_paise)}`)
   }
   if (batch.matched) L.push('', `✅ ${batch.matched} parchi app ke bill se mile`)
   if (differ.length) {

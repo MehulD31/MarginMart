@@ -245,18 +245,24 @@ export function paySplit(s) {
   const total = s.total ?? 0
   const mode = s.payment ?? (s.paid === 'unpaid' || (s.balance !== null && s.balance > 0 && (s.paidAmount === null || s.paidAmount < total)) ? 'credit' : 'cash')
   const got = s.paidAmount !== null && s.paidAmount >= 0 && s.paidAmount <= total + 1 ? s.paidAmount : null
-  if (mode === 'online') return { mode, cash: 0, online: got ?? total, credit: 0 }
-  if (mode === 'credit') { const cash = got ?? 0; return { mode, cash, online: 0, credit: Math.max(0, r2(total - cash)) } }
+  const out = (cash, online, credit, cheque = 0) => ({ mode, cash: r2(cash), online: r2(online), credit: Math.max(0, r2(credit)), cheque: r2(cheque) })
+  if (mode === 'online') return out(0, got ?? total, 0)
+  if (mode === 'cheque') return out(0, 0, total - (got ?? total), got ?? total)
+  // cash + online on one bill: "Paid" is the cash part, the rest came online (owner, 22 Dec 2026)
+  if (mode === 'mixed') { const cash = got ?? 0; return out(cash, Math.max(0, total - cash), 0) }
+  if (mode === 'credit') { const cash = got ?? 0; return out(cash, 0, total - cash) }
   const cash = got ?? total
-  return { mode, cash, online: 0, credit: Math.max(0, r2(total - cash)) }
+  return out(cash, 0, total - cash)
 }
 
 /** The day's totals over many slips: { cash, online, credit, bills: { cash, online, credit } }. */
 export function dayPay(slips) {
-  const t = { cash: 0, online: 0, credit: 0, bills: { cash: 0, online: 0, credit: 0 } }
+  // bills counts each bill under every way money came for it (a cash + online bill counts in both)
+  const t = { cash: 0, online: 0, credit: 0, cheque: 0, bills: { cash: 0, online: 0, credit: 0, cheque: 0 } }
   for (const s of slips) {
     const p = paySplit(s)
-    t.cash += p.cash; t.online += p.online; t.credit += p.credit; t.bills[p.mode]++
+    t.cash += p.cash; t.online += p.online; t.credit += p.credit; t.cheque += p.cheque
+    for (const k of ['cash', 'online', 'credit', 'cheque']) if (p[k] > 0) t.bills[k]++
   }
-  return { ...t, cash: r2(t.cash), online: r2(t.online), credit: r2(t.credit) }
+  return { ...t, cash: r2(t.cash), online: r2(t.online), credit: r2(t.credit), cheque: r2(t.cheque) }
 }

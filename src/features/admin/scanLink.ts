@@ -49,7 +49,12 @@ export function buildPrefill(s: PrefillSlip, shop: ShopRow, action: string, day:
   const discount = sum - total > 0.5 ? Math.round((sum - total) * 100) / 100 : 0
   const p = paySplit(s)
   const out: SalePrefill = { action, shop, lines, mode: 'cash', pay: 'full', day: s.date ?? day, ...(discount ? { discount: String(discount) } : {}) }
-  if (p.mode === 'online' && p.cash === 0 && p.credit === 0) out.mode = 'upi'
-  else if (p.credit > 0.5) { if (p.cash > 0.5) { out.pay = 'part'; out.recv = String(p.cash) } else out.pay = 'none' }
+  const part = (got: number, mode: SalePrefill['mode']) => { out.mode = mode; if (p.credit > 0.5) { if (got > 0.5) { out.pay = 'part'; out.recv = String(got) } else out.pay = 'none' } }
+  if (p.mode === 'online') part(p.online, 'upi')
+  else if (p.mode === 'cheque') part(p.cheque, 'cheque')
+  else if (p.mode === 'mixed') {
+    if (p.cash > 0.5 && p.online > 0.5) { out.pay = 'part'; out.recv = String(p.cash); out.upiRest = true }
+    else if (p.online > 0.5) out.mode = 'upi'
+  } else part(p.cash, 'cash')
   return { prefill: out }
 }

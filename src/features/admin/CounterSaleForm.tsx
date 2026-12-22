@@ -44,12 +44,16 @@ const useShopPicker = () => useQuery({
 const MIN_RATE = 20
 // Bill day (IST). The database refuses future days and days more than a year back; a truck bill keeps its trip's day.
 const dayIST = (d: Date | string) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+/** The action id of the UPI payment that goes with a cash + online bill: fixed for that bill. */
+const restAction = (a: string) => { const h = a.replace(/-/g, ''); const r = h.slice(16) + h.slice(0, 16); return `${r.slice(0, 8)}-${r.slice(8, 12)}-4${r.slice(13, 16)}-a${r.slice(17, 20)}-${r.slice(20, 32)}` }
 const shiftDay = (iso: string, n: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 
 /** New counter sale or edit of an existing one. Saves through counter_sale_save, so stock and checks match Telegram and the sheet. */
 /** A new bill opened already filled in (the Scan parchis page): the manager still checks it and taps Save, so every check of a normal bill applies.
  *  `action` is the bill's idempotency key, so entering the same scanned parchi twice can never make two bills. Not kept as a draft. */
-export interface SalePrefill { action: string; shop: ShopRow; lines: { variant_id: string; qty: number; rate: string }[]; mode: 'cash' | 'upi'; discount?: string; pay?: 'full' | 'part' | 'none'; recv?: string; day?: string }
+export interface SalePrefill { action: string; shop: ShopRow; lines: { variant_id: string; qty: number; rate: string }[]; mode: PayMode; discount?: string; pay?: 'full' | 'part' | 'none'; recv?: string; day?: string
+  /** cash + online on one bill: the bill takes the cash part, and the rest is recorded as a UPI payment on the khata right after it saves */
+  upiRest?: boolean }
 
 export function CounterSaleForm({ bill, paidInto, onDone, planId: planProp, vehicle: vehicleProp, prefill }: { bill?: CounterBill; paidInto?: string; onDone: (number?: string, day?: string) => void; planId?: string; vehicle?: string; prefill?: SalePrefill }) {
   const { t, i18n } = useTranslation()
@@ -126,6 +130,7 @@ export function CounterSaleForm({ bill, paidInto, onDone, planId: planProp, vehi
   // Payment: full (default), part (some received now, the rest goes to the shop's Khata) or none (all goes to Khata)
   const received = pay === 'full' ? null : pay === 'none' ? 0 : paise(recv) || 0
   const recvBad = pay === 'part' && (!(Number(recv) > 0) || received! >= total)
+  const upiRest = prefill?.upiRest && !bill && pay === 'part' && mode === 'cash' && !recvBad ? total - (received ?? 0) : 0
   const minDay = shiftDay(today, -366)
   const dayBad = !planId && (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day > today || day < minDay)
   // Cheque (owner, 14 Dec 2026): a NEW bill can be paid by cheque (full or part). An old cheque bill keeps its cheque; the
@@ -162,6 +167,14 @@ export function CounterSaleForm({ bill, paidInto, onDone, planId: planProp, vehi
     for (const k of ['counter-sales', 'counter-catalog', 'stock', 'stock_move', 'month_stats', 'trip-detail', 'trip-board', ...CHEQUE_KEYS]) void qc.invalidateQueries({ queryKey: [k] })
     refreshMoney(qc)
     const saved = data as { number: string; day?: string }
+    // cash + online (Scan parchis): the online rest goes in as a UPI payment. Same action id every time, so a second Save never pays twice.
+    if (upiRest > 0 && shop) {
+      setBusy(true)
+      const r = await supabase.rpc('record_payment_into', { p_action_id: restAction(action), p_shop_id: shop.id, p_mode: 'upi', p_amount_paise: upiRest, p_note: `Bill ${saved.number}: online part` })
+      setBusy(false)
+      if (r.error) { setMsg({ kind: 'error', text: `Bill ${saved.number} saved, but the online part was not recorded: ${errorMessage(t, r.error)}. Tap Save again.` }); return }
+      void qc.invalidateQueries({ queryKey: ['khata'] })
+    }
     draft.clear()
     onDone(saved.number, saved.day)
   }
@@ -291,7 +304,8 @@ export function CounterSaleForm({ bill, paidInto, onDone, planId: planProp, vehi
         {pay === 'part' && (
           <label className="field" style={{ maxWidth: 260 }}><span>{mode === 'cheque' ? t('cheque.amount') : t('sales.form.received')}</span>
             <input type="number" inputMode="decimal" min={1} step="1" data-testid="received" value={recv} aria-invalid={recvBad} placeholder="0" onChange={(e) => setRecv(e.target.value)} /></label>)}
-        {pay !== 'full' && lines.length > 0 && !recvBad && (
+        {upiRest > 0 && <p className="badge badge-blue" style={{ alignSelf: 'flex-start', whiteSpace: 'normal' }} data-testid="upi-rest-note">Cash {formatPaise(received ?? 0)} + online {formatPaise(upiRest)}: the online part is recorded as a UPI payment on the khata when you save.</p>}
+        {pay !== 'full' && lines.length > 0 && !recvBad && !upiRest && (
           <p className="badge badge-amber" style={{ alignSelf: 'flex-start' }} data-testid="due-note">{t('sales.form.dueNote', { amount: formatPaise(total - (received ?? 0)) })}</p>)}
         {pay !== 'none' && <>
           <fieldset className="days"><legend className="cell-sub" style={{ marginBottom: 6 }}>{t('sales.form.pay')}</legend>

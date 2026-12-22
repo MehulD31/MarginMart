@@ -45,6 +45,14 @@ describe('buildPrefill', () => {
     expect('prefill' in on && on.prefill.mode).toBe('upi')
     expect('prefill' in cr && cr.prefill.pay).toBe('none')
   })
+  it('cash + online: cash part received, the rest goes in as UPI', () => {
+    const r = buildPrefill(slip({ payment: 'mixed', paidAmount: 30 }), shop, 'a', 'd')
+    expect('prefill' in r && r.prefill).toMatchObject({ mode: 'cash', pay: 'part', recv: '30', upiRest: true })
+  })
+  it('cheque: the bill opens on cheque', () => {
+    const r = buildPrefill(slip({ payment: 'cheque' }), shop, 'a', 'd')
+    expect('prefill' in r && r.prefill).toMatchObject({ mode: 'cheque', pay: 'full' })
+  })
   it('keeps the part paid in cash', () => {
     const r = buildPrefill(slip({ payment: 'credit', paidAmount: 40, balance: 60 }), shop, 'a', 'd')
     expect('prefill' in r && r.prefill).toMatchObject({ pay: 'part', recv: '40' })

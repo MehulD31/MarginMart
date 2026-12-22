@@ -62,6 +62,38 @@ function DateBox({ value, onCommit }: { value: string | null; onCommit: (d: stri
     onBlur={() => { if (txt !== null) { onCommit(dmyToIso(txt) ?? value); setTxt(null) } }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
 }
 
+/** Search box with a real drop-down of the shop list: shows the best matches for what is written on the paper, narrows as you type, tap one to link it. */
+function ShopPick({ shops, labels, valueId, text, paper, onPick, onText }: { shops: ShopRow[]; labels: Map<string, string>; valueId: string | null; text: string; paper: string
+  onPick: (id: string) => void; onText: (t: string) => void }) {
+  const [q, setQ] = useState<string | null>(null)   // null = showing the linked shop / written name, not searching
+  const [open, setOpen] = useState(false)
+  const terms = (q ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+  const hits = shops
+    .map((s) => ({ s, hay: `${s.name} ${s.owner_name ?? ''} ${s.locality ?? ''} ${s.phone ?? ''} ${s.code ?? ''}`.toLowerCase(), n: nameScore(paper || text, s.name) }))
+    .filter((x) => terms.every((t) => x.hay.includes(t)))
+    .sort((a, b) => (terms.length ? Number(b.s.name.toLowerCase().startsWith(terms[0])) - Number(a.s.name.toLowerCase().startsWith(terms[0])) : 0) || b.n - a.n || a.s.name.localeCompare(b.s.name))
+    .slice(0, 8)
+  const pick = (id: string) => { onPick(id); setQ(null); setOpen(false) }
+  return (
+    <div style={{ position: 'relative' }}>
+      <input type="search" role="combobox" aria-expanded={open} aria-label="Shop" placeholder="Search your shops" data-testid="scan-shop" autoComplete="off"
+        value={q ?? (valueId ? (labels.get(valueId) ?? '') : text)}
+        onFocus={(e) => { setOpen(true); if (valueId) e.target.select() }} onBlur={() => window.setTimeout(() => { setOpen(false); setQ(null) }, 150)}
+        onChange={(e) => { setQ(e.target.value); setOpen(true); onText(e.target.value) }}
+        onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) { e.preventDefault(); pick(hits[0].s.id) } if (e.key === 'Escape') setOpen(false) }} />
+      {open && (
+        <ul role="listbox" data-testid="scan-shop-list" className="plain-list" style={{ position: 'absolute', zIndex: 30, left: 0, right: 0, top: '100%', margin: '2px 0 0', padding: 4, background: 'var(--surface)',
+          border: '1px solid var(--line)', borderRadius: 10, boxShadow: '0 6px 20px rgb(0 0 0 / 0.12)', maxHeight: 280, overflowY: 'auto' }}>
+          {hits.length ? hits.map(({ s }) => (
+            <li key={s.id} role="option" aria-selected={s.id === valueId}>
+              <button type="button" className="btn-sm ghost" style={{ width: '100%', textAlign: 'left', justifyContent: 'flex-start', whiteSpace: 'normal' }}
+                onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s.id)}>
+                <b>{s.name}</b>{(s.owner_name || s.locality || s.phone) && <span className="cell-sub"> · {[s.owner_name, s.locality, s.phone].filter(Boolean).join(' · ')}</span>}
+              </button></li>))
+            : <li className="cell-sub" style={{ padding: 8 }}>No shop matches. Use "Add as new shop" below.</li>}
+        </ul>)}
+    </div>)
+}
 export default function ScanPage() {
   const { t } = useTranslation()
   const qc = useQueryClient()
@@ -75,14 +107,23 @@ export default function ScanPage() {
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<Msg>(null)
   const [zoom, setZoom] = useState<number | null>(null)
-  const [entering, setEntering] = useState<{ key: string; prefill: SalePrefill } | null>(null)
+  const [entering, setEntering] = useState<{ key: string; prefill: SalePrefill; planId?: string } | null>(null)
   const [newShopFor, setNewShopFor] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const gen = useRef(0)   // bumped by "Delete this PDF", so a page still being read does not bring the slips back
 
-  const shopsQ = useQuery({ queryKey: ['scan-shops'], queryFn: () => must<ShopRow[]>(supabase.from('shop').select('id, name, owner_name, locality, code, phone').order('name')) })
+  const shopsQ = useQuery({ queryKey: ['scan-shops'], queryFn: () => must<ShopRow[]>(supabase.from('shop').select('id, name, owner_name, locality, code, phone').eq('active', true).order('name').limit(5000)) })
   const shops = useMemo(() => shopsQ.data ?? [], [shopsQ.data])
-  const vehiclesQ = useQuery({ queryKey: ['scan-vehicles'], queryFn: () => must<{ name: string }[]>(supabase.from('vehicle').select('name').eq('active', true).order('name')) })
+  const vehiclesQ = useQuery({ queryKey: ['scan-vehicles'], queryFn: () => must<{ id: string; name: string }[]>(supabase.from('vehicle').select('id, name').eq('active', true).order('name')) })
+  /** The chosen vehicle's loading (trip) on the parchis' day: bills entered from this scan go on that trip, so stock comes off that truck. */
+  const tripQ = useQuery({ queryKey: ['scan-trip', day, vehicle], enabled: !!vehicle,
+    queryFn: async () => {
+      const v = (vehiclesQ.data ?? []).find((x) => x.name === vehicle)
+      if (!v) return null
+      const r = await must<{ id: string; status: string }[]>(supabase.from('route_day_plan').select('id, status').eq('date', day).eq('vehicle_id', v.id))
+      return r[0] ?? null
+    } })
+  const trip = vehicle ? tripQ.data ?? null : null
   const aliasQ = useQuery({ queryKey: ['scan-alias'], queryFn: () => must<{ kind: 'shop' | 'item'; key: string; ref_id: string }[]>(supabase.from('scan_alias').select('kind, key, ref_id')) })
   const alias = useMemo(() => ({ shop: new Map((aliasQ.data ?? []).filter((a) => a.kind === 'shop').map((a) => [a.key, a.ref_id])), item: new Map((aliasQ.data ?? []).filter((a) => a.kind === 'item').map((a) => [a.key, a.ref_id])) }), [aliasQ.data])
   const fresh = useRef<{ shops: ShopRow[]; alias: typeof alias; catalog: PriceRow[] }>({ shops, alias, catalog: [] })
@@ -96,14 +137,19 @@ export default function ScanPage() {
     const dup = new Map<string, number>(); for (const s of shops) dup.set(s.name, (dup.get(s.name) ?? 0) + 1)
     return new Map(shops.map((s) => [s.id, `${s.name}${s.locality ? ` · ${s.locality}` : ''}${(dup.get(s.name) ?? 0) > 1 ? ` · #${s.code ?? s.id.slice(0, 4)}` : ''}`]))
   }, [shops])
-  const byLabel = useMemo(() => new Map(shops.map((s) => [(labels.get(s.id) ?? '').toLowerCase(), s])), [shops, labels])
 
   const billsQ = useQuery({ queryKey: ['scan-bills', day], queryFn: () => must<CounterBill[] | null>(supabase.rpc('counter_sales', { p_from: day, p_to: day })).then((r) => r ?? []) })
   const bills: ScanBill[] = useMemo(() => (billsQ.data ?? []).filter((b) => !b.voided).map((b) => ({ id: b.id, number: b.number, shop: b.shop, shop_id: b.shop_id, total_paise: b.total_paise })), [billsQ.data])
   const histQ = useQuery({ queryKey: ['scan-history'], queryFn: () => must<SavedBatch[]>(supabase.from('scan_batch').select('*').order('created_at', { ascending: false }).limit(15)) })
 
   const live = useMemo(() => slips.filter((s) => !s.removed), [slips])
-  const cross = useMemo(() => matchBills(live, bills), [live, bills])
+  /** A parchi entered from this page is tied to the bill it became (by bill number), so the saved scan records exactly which bill that is. */
+  const cross = useMemo(() => {
+    const c = matchBills(live, bills)
+    const rows = c.rows.map((r, i) => { const n = live[i].entered; const b = n ? bills.find((x) => x.number === n) : undefined; return b ? { status: 'match' as const, bill: b } : r })
+    const used = new Set(rows.map((r) => r.bill?.id).filter(Boolean))
+    return { rows, extra: bills.filter((b) => !used.has(b.id) && c.extra.some((e) => e.id === b.id)) }
+  }, [live, bills])
   const usual = useMemo(() => usualRates(live), [live])
   /** The reader's flags plus "this rate is not what the item usually costs on these bills". */
   const catQ = useQuery({ queryKey: ['scan-catalog'], queryFn: () => must<PriceRow[]>(supabase.rpc('counter_catalog')), staleTime: 10 * 60_000 })
@@ -226,7 +272,7 @@ export default function ScanPage() {
         p_day: day, p_file_name: file.name, p_file_hash: file.hash, p_pages: pages.length, p_vehicle: vehicle || null, p_extra: cross.extra.map((b) => ({ id: b.id, number: b.number, shop: b.shop, total_paise: b.total_paise })),
         p_slips: live.map((s, i) => { const r = cross.rows[i]; return { page: s.page, bill_no: s.billNo, date: s.date ?? day, shop: s.shop, shop_roman: s.shopRoman, shop_id: s.shopId, total_paise: paise(s.total),
           paid_paise: paise(s.paidAmount), balance_paise: paise(s.balance), lines: s.items, status: r.status, bill_id: r.bill?.id ?? null, bill_number: r.bill?.number ?? null,
-          bill_total_paise: r.bill?.total_paise ?? null, ...(() => { const p = paySplit(s); return { pay_mode: p.mode, cash_paise: paise(p.cash), online_paise: paise(p.online), credit_paise: paise(p.credit) } })(), edited: s.edited, reviewed: s.reviewed || conf(s) === 'ok', flags: flagsOf(s) } }) }))
+          bill_total_paise: r.bill?.total_paise ?? null, ...(() => { const p = paySplit(s); return { pay_mode: p.mode, cash_paise: paise(p.cash), online_paise: paise(p.online), credit_paise: paise(p.credit), cheque_paise: paise(p.cheque) } })(), edited: s.edited, reviewed: s.reviewed || conf(s) === 'ok', flags: flagsOf(s) } }) }))
       if (res.repeat) setMsg({ kind: 'warn', text: 'This file was already saved. Nothing changed.' })
       else {
         const { data } = await supabase.auth.getSession()
@@ -262,10 +308,11 @@ export default function ScanPage() {
   }
 
   /** Picks the shop for a parchi (typed or from the list) and remembers the written name for the next scan. */
-  const pickShop = (s: Slip, text: string) => {
-    const hit = byLabel.get(text.toLowerCase())
-    patch(s.key, (x) => ({ ...x, shopId: hit?.id ?? null, shopRoman: hit ? hit.name : text }))
-    if (hit) { remember('shop', s.shop, hit.id); remember('shop', s.paper, hit.id) }
+  const linkShop = (s: Slip, id: string) => {
+    const hit = shops.find((x) => x.id === id)
+    if (!hit) return
+    patch(s.key, (x) => ({ ...x, shopId: hit.id, shopRoman: hit.name }))
+    remember('shop', s.shop, hit.id); remember('shop', s.paper, hit.id)
   }
   const pickProduct = (s: Slip, k: number, id: string) => {
     setItem(s.key, k, { variantId: id || null })
@@ -283,7 +330,12 @@ export default function ScanPage() {
     const action = uuidFromHex(await sha256(new TextEncoder().encode(`${file.hash}|${s.page}|${idx}`).buffer as ArrayBuffer))
     const b = buildPrefill(s, shop, action, day)
     if ('problem' in b) { setMsg({ kind: 'warn', text: b.problem }); return }
-    setMsg(null); setEntering({ key: s.key, prefill: b.prefill })
+    // a vehicle is chosen: the bill goes on that vehicle's loading for the day (stock comes off that truck, like a bill made on the Loading page)
+    if (vehicle && tripQ.isLoading) { setMsg({ kind: 'warn', text: 'Still looking up the loading of this vehicle. Try again in a second.' }); return }
+    if (vehicle && !trip) { setMsg({ kind: 'warn', text: `${vehicle} has no loading on ${dmy(day)}. Make the loading first, or choose "No vehicle" to enter it as a counter bill.` }); return }
+    if (trip?.status === 'closed' && !(await confirm({ title: `${vehicle}'s trip of ${dmy(day)} is closed`, confirm: 'Try anyway',
+      body: 'Bills usually cannot be added to a closed trip. If saving fails, reopen the trip on the Loading page.' }))) return
+    setMsg(null); setEntering({ key: s.key, prefill: b.prefill, planId: trip?.id })
   }
 
   const chip = (s: Slip, i: number) => {
@@ -336,6 +388,7 @@ export default function ScanPage() {
           {live.length > 0 && <div className="row" style={{ gap: 14, flexWrap: 'wrap', flexBasis: '100%', fontSize: '0.9rem' }} data-testid="scan-pay" title="A bill with nothing written about payment counts as cash. Change How paid on a bill if that is wrong.">
             <span>Cash <b data-testid="scan-cash">₹{pay.cash.toLocaleString('en-IN')}</b> <span className="cell-sub">({pay.bills.cash})</span></span>
             <span>Online <b data-testid="scan-online">₹{pay.online.toLocaleString('en-IN')}</b> <span className="cell-sub">({pay.bills.online})</span></span>
+            {pay.cheque > 0 && <span>Cheque <b data-testid="scan-cheque">₹{pay.cheque.toLocaleString('en-IN')}</b> <span className="cell-sub">({pay.bills.cheque})</span></span>}
             <span>Baki <b data-testid="scan-credit">₹{pay.credit.toLocaleString('en-IN')}</b> <span className="cell-sub">({pay.bills.credit})</span></span>
             <span>All <b>₹{total.toLocaleString('en-IN')}</b></span>
           </div>}
@@ -349,7 +402,6 @@ export default function ScanPage() {
       {pages.filter((p) => p.state === 'done' && (p.note || p.unreadable.length)).map((p) => (
         <div key={p.n} className="alert alert-warn" role="status"><span>Page {p.n}: {[p.note, ...p.unreadable].filter(Boolean).join(' · ')}</span></div>))}
 
-      <datalist id="scan-shops">{shops.map((s) => <option key={s.id} value={labels.get(s.id)} />)}</datalist>
       {live.map((s, i) => (
         <div key={s.key} className="card stack" style={{ gap: 10 }} data-testid="scan-slip">
           <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -358,16 +410,18 @@ export default function ScanPage() {
           </div>
           <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
             <label className="field"><span>Shop {s.shop && <span className="hint">(paper: {s.shop})</span>}</span>
-              <input list="scan-shops" value={s.shopId ? (labels.get(s.shopId) ?? '') : (s.shopRoman ?? '')} placeholder="Type or pick the shop" data-testid="scan-shop"
-                onChange={(e) => pickShop(s, e.target.value)} />
+              <ShopPick shops={shops} labels={labels} valueId={s.shopId} text={s.shopRoman ?? ''} paper={s.shopRoman || s.shop} onPick={(id) => linkShop(s, id)} onText={(t) => patch(s.key, (x) => ({ ...x, shopId: null, shopRoman: t }))} />
               {s.shopId ? <span className="badge badge-green" data-testid="scan-linked" style={{ alignSelf: 'flex-start' }}><Link2 size={12} aria-hidden="true" /> Linked to a shop in the app</span>
                 : <span className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}><span className="badge badge-amber" data-testid="scan-unlinked">Not linked: pick from the list</span>
                   <button type="button" className="btn-sm" onClick={() => setNewShopFor(s.key)}><Store size={14} aria-hidden="true" /> Add as new shop</button></span>}</label>
             <label className="field"><span>Bill no.</span><input value={s.billNo ?? ''} onChange={(e) => patch(s.key, (x) => ({ ...x, billNo: e.target.value.slice(0, 12) || null }))} /></label>
             <label className="field"><span>Date (dd/mm/yy)</span><DateBox value={s.date} onCommit={(d) => patch(s.key, (x) => ({ ...x, date: d }))} /></label>
             <label className="field"><span>How paid</span>
-              <select value={paySplit(s).mode} aria-label="How paid" data-testid="scan-mode" onChange={(e) => patch(s.key, (x) => ({ ...x, payment: e.target.value as 'cash' | 'online' | 'credit' }))}>
-                <option value="cash">Cash</option><option value="online">Online</option><option value="credit">Baki (credit)</option></select></label>
+              <select value={paySplit(s).mode} aria-label="How paid" data-testid="scan-mode" onChange={(e) => patch(s.key, (x) => ({ ...x, payment: e.target.value as NonNullable<Slip['payment']> }))}>
+                <option value="cash">Cash</option><option value="online">Online</option><option value="cheque">Cheque</option><option value="mixed">Cash + online</option>
+                <option value="credit">Baki / part paid</option></select>
+              {paySplit(s).mode === 'mixed' && <span className="hint">Paid ₹ = the cash part, the rest is online</span>}
+              {paySplit(s).mode === 'credit' && <span className="hint">Paid ₹ = cash received now, the rest is baki</span>}</label>
             <label className="field"><span>Total ₹</span><NumBox label="Total" wide value={s.total} onCommit={(n) => patch(s.key, (x) => ({ ...x, total: n }))} /></label>
             <label className="field"><span>Paid ₹</span><NumBox label="Paid" wide value={s.paidAmount} onCommit={(n) => patch(s.key, (x) => ({ ...x, paidAmount: n }))} /></label>
             <label className="field"><span>Balance ₹</span><NumBox label="Balance" wide value={s.balance} onCommit={(n) => patch(s.key, (x) => ({ ...x, balance: n }))} /></label>
@@ -432,7 +486,7 @@ export default function ScanPage() {
         </div>)}
 
       <Sheet open={!!entering} title="Enter as parchi" onClose={() => setEntering(null)} wide>
-        {entering && <CounterSaleForm key={entering.key} prefill={entering.prefill} onDone={(number) => {
+        {entering && <CounterSaleForm key={entering.key} prefill={entering.prefill} planId={entering.planId} vehicle={entering.planId ? vehicle : undefined} onDone={(number) => {
           const k = entering.key
           setEntering(null)
           if (number) { setSlips((l) => l.map((x) => (x.key === k ? { ...x, entered: number } : x))); void qc.invalidateQueries({ queryKey: ['scan-bills'] }) }
