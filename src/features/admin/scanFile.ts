@@ -23,8 +23,8 @@ export async function filesToPages(files: File[], onPage: (n: number) => void): 
   const out: string[] = []
   for (const f of files) {
     if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
-      const pdfjs = await import('pdfjs-dist')
-      pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default
+      const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+      pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')).default
       const doc = await pdfjs.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise
       for (let n = 1; n <= doc.numPages; n++) {
         const page = await doc.getPage(n)
