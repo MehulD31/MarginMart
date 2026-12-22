@@ -18,13 +18,17 @@ function toJpeg(src: CanvasImageSource, w: number, h: number): string {
   return c.toDataURL('image/jpeg', QUALITY)
 }
 
+let worker: Worker | undefined
 /** Every page of the chosen files as a JPEG data URL, in order. PDFs are drawn page by page; photos are shrunk. `onPage` reports progress. */
 export async function filesToPages(files: File[], onPage: (n: number) => void): Promise<string[]> {
   const out: string[] = []
   for (const f of files) {
     if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
+      await import('./pdfPolyfill')   // before pdf.js loads: older browsers lack Promise.withResolvers
       const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
-      pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')).default
+      // our own worker (polyfill + pdf.js worker); one per page load, reused for every PDF
+      worker ??= new Worker(new URL('./pdfWorker.ts', import.meta.url), { type: 'module' })
+      pdfjs.GlobalWorkerOptions.workerPort = worker
       const doc = await pdfjs.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise
       for (let n = 1; n <= doc.numPages; n++) {
         const page = await doc.getPage(n)
