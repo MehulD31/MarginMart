@@ -11,7 +11,7 @@ import { useConfirm } from '../../shared/ui/confirm'
 import { Alert, Empty, PageHeader, Sheet, Skeleton, type Msg } from '../../shared/ui/kit'
 import { checkSlip, confidence, dayPay, lineSum, matchBills, paySplit, nameScore, num, rateFlags, readPage, usualRates, type ReaderInfo, type ScanBill, type ScanFlag, type ScanSlip } from '../../shared/parchiScan.js'
 import { checkRate, priceFlags, type PriceRow } from '../../shared/parchiPrice.js'
-import { aliasKey, autoVariant, billArgs, cameBack, buildPrefill, fromBill, learnItems, restAction, truckShort, uuidFromHex, type AppBill } from './scanLink'
+import { aliasKey, autoVariant, billArgs, buildPrefill, fromBill, learnItems, restAction, truckShort, uuidFromHex, type AppBill } from './scanLink'
 import { ChequeFields } from './ChequeFields'
 import { CHEQUE_KEYS, chequeProblem, emptyCheque, type ChequeDraft } from './cheque'
 import { useTripDetail } from './trips'
@@ -364,7 +364,6 @@ export default function ScanPage() {
     if (!(await confirm({ title: `Save this scan${vehicle ? ` of ${vehicle}` : ''} (${live.length} parchi)?`, confirm: toMake.length ? `Save and make ${toMake.length} bills` : 'Save',
       body: [`${dmy(day)}.`, nMatch && `${nMatch} already in the app.`, nCorrect && `${nCorrect} have another amount in the app: the scan takes the app bill (it is right).`,
         toMake.length && `${toMake.length} new bills will be made, ${formatPaise(Math.round(makeTotal * 100))}, ${trip ? `on ${vehicle}'s loading (stock comes off that truck)` : 'as counter bills'}. Stock, khata and money change for them.`,
-        trip && !tripD.data?.plan.unloaded_at && `${vehicle}'s Came back is not counted yet: whatever has no parchi will be set as came back (kept on the truck).`,
         cross.extra.length && `${cross.extra.length} app bills have no parchi.`].filter(Boolean).join(' ') }))) return
     setSaving(true); setMsg(null)
     let work = live
@@ -406,23 +405,14 @@ export default function ScanPage() {
         for (const k of ['counter-sales', 'stock', 'trip-detail', 'trip-board', 'khata', ...CHEQUE_KEYS]) void qc.invalidateQueries({ queryKey: [k] })
       }
       setBusy(null); refreshMoney(qc)
-      // 3b. the truck's Came back (owner, 22 Dec 2026: "came back should also change"): not counted yet = what has no parchi came back and
-      // stays on the truck for its next trip (the Came back screen's default). Already counted = left alone; cases sold with no parchi are reported.
+      // 3b. the scan only replaces entering the parchis (owner, 22 Dec 2026: "scan should just replace parchi, nothing else"):
+      // Came back stays the manager's own count on the Loading page. Only a line for the summary about what is still open on the truck.
       let tripNote: string | null = null
       if (trip) {
-        const d = await must<{ plan: { status: string; unloaded_at: string | null }; items: { variant_id: string; loaded: number; delivered: number; billed: number; left: number }[] }>(supabase.rpc('trip_detail', { p_plan: trip.id }))
-        if (!d.plan.unloaded_at && (d.plan.status === 'loaded' || d.plan.status === 'out')) {
-          setBusy(`Setting ${vehicle}'s Came back…`)
-          const back = cameBack(d.items)
-          const n = Math.round(back.reduce((a, x) => a + x.qty, 0) * 100) / 100
-          const u = await supabase.rpc('trip_unload', { p_plan: trip.id, p_returned: back, p_keep: true })
-          if (u.error) throw new Error(`The bills are made, but ${vehicle}'s Came back could not be set: ${errorMessage(t, u.error)}. Set it on the Loading page.`)
-          tripNote = `${vehicle}: Came back parchi se set hua, ${n} case wapas (truck par hi rakhe)`
-        } else {
-          const left = Math.round(d.items.reduce((a, x) => a + Math.max(0, x.left), 0) * 100) / 100
-          tripNote = left > 0 ? `${vehicle}: ${left} case bik gaye par parchi nahi mili, Loading page par check karo` : `${vehicle}: har case ka bill ya wapsi hai`
-        }
-        for (const k of ['trip-detail', 'trip-board', 'stock']) void qc.invalidateQueries({ queryKey: [k] })
+        const d = await must<{ plan: { unloaded_at: string | null }; items: { left: number }[] }>(supabase.rpc('trip_detail', { p_plan: trip.id }))
+        const left = Math.round(d.items.reduce((a, x) => a + Math.max(0, x.left), 0) * 100) / 100
+        tripNote = !d.plan.unloaded_at ? `${vehicle}: Came back abhi count nahi hua, Loading page par karo` : left > 0 ? `${vehicle}: ${left} case bik gaye par parchi nahi mili, Loading page par check karo` : `${vehicle}: har case ka bill ya wapsi hai`
+        for (const k of ['trip-detail', 'trip-board']) void qc.invalidateQueries({ queryKey: [k] })
       }
       // 4. the scan record + Telegram
       const outcome = (s: Slip, i: number) => (s.made || s.entered ? 'made' : inApp[i] ? (cross.rows[i].status === 'amount' ? 'corrected' : 'matched') : null)
