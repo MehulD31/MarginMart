@@ -26,7 +26,7 @@ export function cleanSlip(raw) {
     billNo: text(raw?.bill_no ?? raw?.billNo, 20).replace(/[^0-9A-Za-z\-\/]/g, '') || null,
     // how it was paid, as written on the bill: 'online' (the word online / UPI / QR is on the bill), 'credit' (baki / udhar / a balance), 'cash'; null = nothing written
     payment: (() => {
-      const p = ['cash', 'online', 'credit'].includes(String(raw?.payment ?? '').toLowerCase()) ? String(raw.payment).toLowerCase() : null
+      const p = ['cash', 'online', 'credit', 'cheque'].includes(String(raw?.payment ?? '').toLowerCase()) ? String(raw.payment).toLowerCase() : null
       // "credit" that came only from odd Paid/Bal. numbers (scratch addition, see paidBal) is not credit; a written word (baki, udhar) still is
       const b = num(raw?.balance), pb = paidBal(num(raw?.total), num(raw?.paid_amount ?? raw?.paidAmount), b)
       return p === 'credit' && b !== null && b > 0 && pb.balance === null && !/^(unpaid|udhar|credit|baki|due)/.test(String(raw?.paid ?? '').toLowerCase()) && !String(raw?.balance_text ?? '').trim() ? null : p

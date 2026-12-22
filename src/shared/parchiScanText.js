@@ -15,7 +15,15 @@ export function scanSummaryText(batch, slips) {
     if (Number(batch.cheque_paise)) L.push(`🏦 Cheque: ${rs(batch.cheque_paise)}`)
     L.push(`🧾 Baki (udhar): ${rs(batch.credit_paise)}`)
   }
-  if (batch.matched) L.push('', `✅ ${batch.matched} parchi app ke bill se mile`)
+  // Save scan = enter the day (22 Dec 2026): what Save did with each parchi
+  const by = (o) => slips.filter((s) => s.outcome === o)
+  const made = by('made'), corrected = by('corrected'), matched = by('matched')
+  if (made.length || corrected.length || matched.length) {
+    L.push('')
+    if (matched.length) L.push(`✅ ${matched.length} parchi app ke bill se mile`)
+    if (corrected.length) L.push(`✏️ ${corrected.length} parchi app ke bill se theek kiye (app ki rakam sahi maani)`)
+    if (made.length) L.push(`🆕 ${made.length} naye bill bane, kul ${rs(made.reduce((a, s) => a + Number(s.total_paise ?? 0), 0))}`)
+  } else if (batch.matched) L.push('', `✅ ${batch.matched} parchi app ke bill se mile`)
   if (differ.length) {
     L.push('', `⚠️ Rakam alag (${differ.length}):`)
     for (const s of differ.slice(0, 8)) L.push(`• ${name(s)}: parchi ${rs(s.total_paise)}, app ${s.bill_number ?? ''} ${rs(s.bill_total_paise)}`)

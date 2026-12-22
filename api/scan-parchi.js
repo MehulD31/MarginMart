@@ -30,7 +30,7 @@ Rules, follow exactly:
 9. If the page holds several bills, return one slip each, top to bottom. Do not merge or split shops.
 10. "doubt" (slip level): short notes on anything unclear, e.g. "shop name blurred".
 11. This writer's digit 4 is open at the top and often looks like "h", "H", "1" or "L". In Qty, Rate, Amount and Total, read such a mark as 4 when that makes qty x rate = amount and the lines add up to the total (for example rate 140, not 110 or 1110). Before you answer, check every line: if only a different reading of an ambiguous mark makes qty x rate = amount, use that reading and set "doubt": true on that line.
-13. "payment": "online" if the word online, ऑनलाइन, UPI, QR, PhonePe, GPay or Paytm is written anywhere on that bill (often small, near the bottom under "Words Rs." or beside the total; this writer spells it loosely, for example "on lien", "on line", "onlin", "o/l"); "credit" if the word baki, बाकी, udhar or उधार is written for that bill (for example on the Bal. line); "cash" only if cash or नगद is written; null when nothing like that is written (a blank Paid column is not an answer).
+13. "payment": "online" if the word online, ऑनलाइन, UPI, QR, PhonePe, GPay or Paytm is written anywhere on that bill (often small, near the bottom under "Words Rs." or beside the total; this writer spells it loosely, for example "on lien", "on line", "onlin", "o/l"); "cheque" if cheque, chq, चेक or a cheque number is written for that bill; "credit" if the word baki, बाकी, udhar or उधार is written for that bill (for example on the Bal. line); "cash" only if cash or नगद is written; null when nothing like that is written (a blank Paid column is not an answer).
 12. In Description, "400" (the 400 ml bottle) is very common and is often misread as HOO, H00, M00, 100, 700 or 1100. When the item starts with such a mark followed by two round zeros, write it as "400". Letters in brackets are flavours: P = Pepsi, D = Dew, M = Mirinda, Mix = mixed. "A.F" = Aquafina, "Kashar" or "Kesor" = Kesar Badam, "Nibos" or "Niboos" = Nimbooz.
 
 Return ONLY JSON of this shape:
@@ -64,7 +64,7 @@ async function notify(req, res, id) {
   const get = (q) => fetch(`${env.SUPABASE_URL}/rest/v1/${q}`, { headers: h }).then((r) => (r.ok ? r.json() : []))
   const [batch] = await get(`scan_batch?id=eq.${id}&select=*`)
   if (!batch) return res.status(404).json({ error: 'Scan not found' })
-  const slips = await get(`scan_slip?batch_id=eq.${id}&select=status,shop_text,shop_roman,total_paise,bill_no,bill_number,bill_total_paise&order=page_no`)
+  const slips = await get(`scan_slip?batch_id=eq.${id}&select=status,outcome,shop_text,shop_roman,total_paise,bill_no,bill_number,bill_total_paise&order=page_no`)
   const t = await fetch(`https://api.telegram.org/bot${env.KD_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ chat_id: env.KD_CHAT_ID, text: scanSummaryText(batch, slips), disable_web_page_preview: true }) }).then((r) => r.json()).catch(() => null)
   return res.status(200).json({ sent: !!t?.ok })

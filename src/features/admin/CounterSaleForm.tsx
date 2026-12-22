@@ -21,6 +21,7 @@ import { NewShopForm } from './NewShopForm'
 import { useTripDetail } from './trips'
 import { CHEQUE_KEYS, chequeProblem, emptyCheque, type ChequeDraft, type PayMode } from './cheque'
 import { ChequeFields } from './ChequeFields'
+import { restAction } from './scanLink'
 
 export interface CounterLine { variant_id: string; item: string; qty: number; price_paise: number }
 export interface CounterBill {
@@ -44,8 +45,6 @@ const useShopPicker = () => useQuery({
 const MIN_RATE = 20
 // Bill day (IST). The database refuses future days and days more than a year back; a truck bill keeps its trip's day.
 const dayIST = (d: Date | string) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
-/** The action id of the UPI payment that goes with a cash + online bill: fixed for that bill. */
-const restAction = (a: string) => { const h = a.replace(/-/g, ''); const r = h.slice(16) + h.slice(0, 16); return `${r.slice(0, 8)}-${r.slice(8, 12)}-4${r.slice(13, 16)}-a${r.slice(17, 20)}-${r.slice(20, 32)}` }
 const shiftDay = (iso: string, n: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 
 /** New counter sale or edit of an existing one. Saves through counter_sale_save, so stock and checks match Telegram and the sheet. */

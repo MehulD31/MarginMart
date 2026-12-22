@@ -11,7 +11,11 @@ import { useConfirm } from '../../shared/ui/confirm'
 import { Alert, Empty, PageHeader, Sheet, Skeleton, type Msg } from '../../shared/ui/kit'
 import { checkSlip, confidence, dayPay, lineSum, matchBills, paySplit, nameScore, num, rateFlags, readPage, usualRates, type ReaderInfo, type ScanBill, type ScanFlag, type ScanSlip } from '../../shared/parchiScan.js'
 import { checkRate, priceFlags, type PriceRow } from '../../shared/parchiPrice.js'
-import { aliasKey, autoVariant, buildPrefill, uuidFromHex } from './scanLink'
+import { aliasKey, autoVariant, billArgs, buildPrefill, fromBill, learnItems, restAction, truckShort, uuidFromHex, type AppBill } from './scanLink'
+import { ChequeFields } from './ChequeFields'
+import { CHEQUE_KEYS, chequeProblem, emptyCheque, type ChequeDraft } from './cheque'
+import { useTripDetail } from './trips'
+import { refreshMoney } from './money'
 import { CounterSaleForm, type SalePrefill } from './CounterSaleForm'
 import { clearScanDraft, loadScanDraft, saveScanDraft } from './scanDraft'
 import { NewShopForm } from './NewShopForm'
@@ -24,7 +28,11 @@ import type { CounterBill } from './CounterSaleForm'
 // entered in the app. Saving only RECORDS the scan and sends a Telegram summary; it never creates a bill and never touches stock, khata or money.
 
 /** okPrice: line numbers whose rate the manager confirmed as written (so the price check does not ask again). */
-type Slip = ScanSlip & { key: string; page: number; shopId: string | null; reviewed: boolean; edited: boolean; removed: boolean; okPrice: number[]; entered?: string; paper?: string }
+type Slip = ScanSlip & { key: string; page: number; shopId: string | null; reviewed: boolean; edited: boolean; removed: boolean; okPrice: number[]; entered?: string; paper?: string
+  /** cheque details of a cheque parchi (filled on this page; Save makes the cheque bill with them) */
+  cheque?: ChequeDraft
+  /** the bill Save made from this parchi (kept, so saving again after a failure never makes it twice) */
+  made?: { id: string; number: string; total_paise: number } }
 interface PageRead { n: number; image: string; state: 'wait' | 'reading' | 'done' | 'failed'; note?: string; readers?: ReaderInfo[]; unreadable: string[] }
 interface ShopRow { id: string; name: string; owner_name: string | null; locality: string | null; code: string | null; phone: string | null }
 interface SavedBatch { id: string; day: string; file_name: string; slips: number; total_paise: number; matched: number; differ: number; missing: number; extra: number; edited: number; created_at: string; file_hash: string; pages: number; vehicle: string | null }
@@ -170,7 +178,11 @@ export default function ScanPage() {
   /** A parchi entered from this page is tied to the bill it became (by bill number), so the saved scan records exactly which bill that is. */
   const cross = useMemo(() => {
     const c = matchBills(live, bills)
-    const rows = c.rows.map((r, i) => { const n = live[i].entered; const b = n ? bills.find((x) => x.number === n) : undefined; return b ? { status: 'match' as const, bill: b } : r })
+    const rows = c.rows.map((r, i) => {
+      const m = live[i].made, n = live[i].entered
+      const b = n ? bills.find((x) => x.number === n) : undefined
+      return b ? { status: 'match' as const, bill: b } : m ? { status: 'match' as const, bill: { id: m.id, number: m.number, shop: '', total_paise: m.total_paise } } : r
+    })
     const used = new Set(rows.map((r) => r.bill?.id).filter(Boolean))
     return { rows, extra: bills.filter((b) => !used.has(b.id) && c.extra.some((e) => e.id === b.id)) }
   }, [live, bills])
@@ -187,6 +199,46 @@ export default function ScanPage() {
   /** A date on the paper that is not the chosen day (a misread digit, or an older slip in the pile): the manager must look. */
   const dateOff = (s: Slip) => !!s.date && s.date !== day
   const needCheck = live.filter((s) => (conf(s) !== 'ok' || dateOff(s)) && !s.reviewed).length
+
+  // ---- Save scan = enter the day (owner, 22 Dec 2026) ----
+  // A parchi already in the app is corrected to its app bill (entered by hand, so it is right); a parchi with no bill becomes a bill on Save,
+  // on the chosen vehicle's loading. Save stays locked until every new one can really be made (shop, products, truck stock, cheque details).
+  const today = todayIST()
+  const fullBills = useMemo(() => new Map((billsQ.data ?? []).map((b) => [b.id, b as unknown as AppBill])), [billsQ.data])
+  const tripD = useTripDetail(trip?.id)
+  const truckLeft = useMemo(() => new Map((tripD.data?.items ?? []).map((i) => [i.variant_id, Math.max(0, i.left)])), [tripD.data])
+  const labelOf = useMemo(() => new Map(catalog.map((c) => [c.variant_id ?? '', c.label])), [catalog])
+  const isNew = (i: number) => !live[i]?.entered && !live[i]?.made && (cross.rows[i]?.status === 'missing' || cross.rows[i]?.status === 'unread')
+  /** Per parchi: null = nothing to make (already in the app), { prefill } = ready to become a bill, { problem } = what to fix first. */
+  const plans = useMemo(() => {
+    const out = live.map((s, i): { problem: string } | { prefill: SalePrefill } | null => {
+      if (!isNew(i)) return null
+      const shop = shops.find((x) => x.id === s.shopId)
+      if (!shop) return { problem: 'Link the shop (pick it from the list, or "Add as new shop").' }
+      const b = buildPrefill(s, shop, 'pending', day)
+      if ('problem' in b) return b
+      const low = b.prefill.lines.findIndex((l) => Number(l.rate) < 20)
+      if (low >= 0) return { problem: `Line ${low + 1}: rate ₹${b.prefill.lines[low].rate} is too low.` }
+      if (b.prefill.mode === 'cheque') { const c = chequeProblem(s.cheque ?? emptyCheque(today), today); if (c) return { problem: `Cheque: ${t(c)}` } }
+      if (vehicle && tripQ.isLoading) return { problem: `Looking up ${vehicle}'s loading…` }
+      if (vehicle && !trip) return { problem: `${vehicle} has no loading on ${dmy(day)}. Make the loading first, or choose "No vehicle".` }
+      return b
+    })
+    if (trip) {
+      const ready = out.flatMap((p) => (p && 'prefill' in p ? [p.prefill] : []))
+      const short = truckShort(ready, truckLeft)
+      if (short.size) out.forEach((p, i) => {
+        if (!p || !('prefill' in p)) return
+        const v = p.prefill.lines.find((l) => short.has(l.variant_id))
+        if (v) out[i] = { problem: `${vehicle} does not have enough ${labelOf.get(v.variant_id) ?? 'stock'}: ${truckLeft.get(v.variant_id) ?? 0} left, these parchis need ${(truckLeft.get(v.variant_id) ?? 0) + short.get(v.variant_id)!}. Fix the loading or the quantity.` }
+      })
+    }
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- isNew reads live/cross, listed here
+  }, [live, cross, shops, day, today, vehicle, trip, tripQ.isLoading, truckLeft, labelOf, t])
+  const toFix = plans.filter((p) => p && 'problem' in p).length
+  const toMake = plans.filter((p) => p && 'prefill' in p) as { prefill: SalePrefill }[]
+  const makeTotal = toMake.reduce((a, p) => a + p.prefill.lines.reduce((x, l) => x + l.qty * Number(l.rate), 0) - Number(p.prefill.discount || 0), 0)
   const counts = useMemo(() => ({ match: cross.rows.filter((r) => r.status === 'match').length, amount: cross.rows.filter((r) => r.status === 'amount').length,
     missing: cross.rows.filter((r) => r.status === 'missing' || r.status === 'unread').length }), [cross])
   const total = live.reduce((a, s) => a + (s.total ?? 0), 0)
@@ -197,6 +249,9 @@ export default function ScanPage() {
     const { shops, alias } = fresh.current
     const known = alias.shop.get(aliasKey(name)) ?? (written ? alias.shop.get(aliasKey(written)) : undefined); const hit = known ? shops.find((s) => s.id === known) : null
     if (hit) return hit
+    // the written name is exactly one shop's name: that shop, even when other shops look alike
+    const exact = shops.filter((s) => aliasKey(s.name) === aliasKey(name))
+    if (exact.length === 1) return exact[0]
     if (!trustFuzzy) return null
     const sc = shops.map((s) => ({ s, n: Math.max(nameScore(name, s.name), s.owner_name ? nameScore(name, `${s.name} ${s.owner_name}`) : 0) })).sort((a, b) => b.n - a.n)
     return sc[0] && sc[0].n >= 0.8 && (!sc[1] || sc[0].n - sc[1].n >= 0.08) ? sc[0].s : null
@@ -279,23 +334,68 @@ export default function ScanPage() {
     finally { if (input.current) input.current.value = '' }
   }
 
+  /** The fixed bill id of a parchi: the same file, page and place always give the same id, so the database refuses a second bill. */
+  const actionOf = async (s: Slip) => uuidFromHex(await sha256(new TextEncoder().encode(`${file!.hash}|${s.page}|${Number(s.key.split('-')[1])}`).buffer as ArrayBuffer))
+
   async function save() {
-    if (!file) return
-    const warn = cross.rows.filter((r) => r.status !== 'match').length
-    if (!(await confirm({ title: `Save this scan${vehicle ? ` of ${vehicle}` : ''} (${live.length} parchi)?`, confirm: 'Save',
-      body: `₹${total.toLocaleString('en-IN')} on ${dmy(day)}. ${counts.match} match the app, ${counts.amount} have a different amount, ${counts.missing} have no bill in the app, ${cross.extra.length} app bills have no parchi.${warn ? ' The differences are saved so the owner can see them.' : ''} Saving does not create or change any bill.` }))) return
+    if (!file || toFix || needCheck) return
+    const inApp = live.map((s, i) => (cross.rows[i]?.status === 'match' || cross.rows[i]?.status === 'amount') && !s.entered && !s.made ? fullBills.get(cross.rows[i].bill?.id ?? '') : undefined)
+    const nCorrect = live.filter((_, i) => inApp[i] && cross.rows[i].status === 'amount').length
+    const nMatch = inApp.filter(Boolean).length - nCorrect
+    if (!(await confirm({ title: `Save this scan${vehicle ? ` of ${vehicle}` : ''} (${live.length} parchi)?`, confirm: toMake.length ? `Save and make ${toMake.length} bills` : 'Save',
+      body: [`${dmy(day)}.`, nMatch && `${nMatch} already in the app.`, nCorrect && `${nCorrect} have another amount in the app: the scan takes the app bill (it is right).`,
+        toMake.length && `${toMake.length} new bills will be made, ${formatPaise(Math.round(makeTotal * 100))}, ${trip ? `on ${vehicle}'s loading (stock comes off that truck)` : 'as counter bills'}. Stock, khata and money change for them.`,
+        cross.extra.length && `${cross.extra.length} app bills have no parchi.`].filter(Boolean).join(' ') }))) return
     setSaving(true); setMsg(null)
+    let work = live
     try {
+      // 1. in the app already: the app bill is right; the scan takes its numbers and learns the written names
+      work = work.map((s, i) => {
+        const b = inApp[i]
+        if (!b) return s
+        remember('shop', s.shop, b.shop_id); remember('shop', s.paper, b.shop_id)
+        for (const l of learnItems(s, b)) remember('item', l.written, l.variant)
+        return { ...fromBill(s, b), shopId: b.shop_id }
+      })
+      // 2. the page photos (before any bill, so a storage failure changes nothing)
       const folder = `${day}/${file.hash.slice(0, 12)}`
       for (const p of pages) {
         const blob = await (await fetch(p.image)).blob()
         const up = await supabase.storage.from('scans').upload(`${folder}/p${p.n}.jpg`, blob, { contentType: 'image/jpeg', upsert: true })
         if (up.error) throw new Error(`Could not store page ${p.n}: ${up.error.message}`)
       }
+      // 3. the new bills, one by one, each with its fixed id (a second Save, or one after a failure, never makes a bill twice)
+      for (let i = 0; i < work.length; i++) {
+        const plan = plans[i]
+        if (!plan || !('prefill' in plan)) continue
+        const s = work[i]
+        setBusy(`Making bill ${toMake.findIndex((p) => p === plan) + 1} of ${toMake.length}…`)
+        const action = await actionOf(s)
+        const a = billArgs({ ...plan.prefill, action }, { planId: trip?.id, today, cheque: s.cheque })
+        const { data, error } = await supabase.rpc(a.rpc, a.args)
+        if (error) throw new Error(`Page ${s.page} (${s.shopRoman || s.shop}): the bill could not be made: ${errorMessage(t, error)}. Bills already made are kept; fix it and tap Save again.`)
+        const r = data as { id: string; number: string }
+        if (a.upiRestPaise > 0) {
+          const u = await supabase.rpc('record_payment_into', { p_action_id: restAction(action), p_shop_id: s.shopId, p_mode: 'upi', p_amount_paise: a.upiRestPaise, p_note: `Bill ${r.number}: online part` })
+          if (u.error) throw new Error(`Bill ${r.number} was made, but its online part was not recorded: ${errorMessage(t, u.error)}. Tap Save again.`)
+        }
+        const lines = (a.args.p_lines as { qty: number; price_paise: number }[])
+        const made = { id: r.id, number: r.number, total_paise: lines.reduce((x, l) => x + Math.round(l.qty * l.price_paise), 0) - Number(a.args.p_discount ?? 0) }
+        work = work.map((x, k) => (k === i ? { ...x, made } : x))
+        setSlips((l) => l.map((x) => (x.key === s.key ? { ...x, made } : x)))   // kept in the draft too
+        for (const k of ['counter-sales', 'stock', 'trip-detail', 'trip-board', 'khata', ...CHEQUE_KEYS]) void qc.invalidateQueries({ queryKey: [k] })
+      }
+      setBusy(null); refreshMoney(qc)
+      // 4. the scan record + Telegram
+      const outcome = (s: Slip, i: number) => (s.made || s.entered ? 'made' : inApp[i] ? (cross.rows[i].status === 'amount' ? 'corrected' : 'matched') : null)
+      const row = (s: Slip, i: number) => {
+        const b = s.made ? { id: s.made.id, number: s.made.number, total_paise: s.made.total_paise } : cross.rows[i]?.bill ?? null
+        return { status: b ? 'match' : cross.rows[i]?.status ?? 'missing', bill: b }
+      }
       const res = await must<{ id: string; repeat: boolean }>(supabase.rpc('scan_save', {
         p_day: day, p_file_name: file.name, p_file_hash: file.hash, p_pages: pages.length, p_vehicle: vehicle || null, p_extra: cross.extra.map((b) => ({ id: b.id, number: b.number, shop: b.shop, total_paise: b.total_paise })),
-        p_slips: live.map((s, i) => { const r = cross.rows[i]; return { page: s.page, bill_no: s.billNo, date: s.date ?? day, shop: s.shop, shop_roman: s.shopRoman, shop_id: s.shopId, total_paise: paise(s.total),
-          paid_paise: paise(s.paidAmount), balance_paise: paise(s.balance), lines: s.items, status: r.status, bill_id: r.bill?.id ?? null, bill_number: r.bill?.number ?? null,
+        p_slips: work.map((s, i) => { const r = row(s, i); return { page: s.page, bill_no: s.billNo, date: s.date ?? day, shop: s.shop, shop_roman: s.shopRoman, shop_id: s.shopId, total_paise: paise(s.total ?? (s.made ? s.made.total_paise / 100 : null)),
+          paid_paise: paise(s.paidAmount), balance_paise: paise(s.balance), lines: s.items, status: r.status, bill_id: r.bill?.id ?? null, bill_number: r.bill?.number ?? null, outcome: outcome(s, i),
           bill_total_paise: r.bill?.total_paise ?? null, ...(() => { const p = paySplit(s); return { pay_mode: p.mode, cash_paise: paise(p.cash), online_paise: paise(p.online), credit_paise: paise(p.credit), cheque_paise: paise(p.cheque) } })(), edited: s.edited, reviewed: s.reviewed || conf(s) === 'ok', flags: flagsOf(s) } }) }))
       if (res.repeat) setMsg({ kind: 'warn', text: 'This file was already saved. Nothing changed.' })
       else {
@@ -307,7 +407,7 @@ export default function ScanPage() {
         void qc.invalidateQueries({ queryKey: ['scan-history'] })
       }
     } catch (e) { setMsg({ kind: 'error', text: e instanceof Error && !/^[A-Z_]+$/.test(e.message) ? e.message : errorMessage(t, e) }) }
-    finally { setSaving(false) }
+    finally { setSaving(false); setBusy(null) }
   }
 
   /** Throws away an upload that is not saved yet (pages, readings, edits). Nothing was stored, so there is nothing else to clean. */
@@ -368,7 +468,8 @@ export default function ScanPage() {
       {s.reviewed || (c === 'ok' && !dateOff(s)) ? <span className="badge badge-green">{s.reviewed ? 'Checked' : 'Looks right'}</span> : <span className={`badge ${c === 'bad' ? 'badge-red' : 'badge-amber'}`}>{c === 'bad' ? 'Needs fixing' : 'Please check'}</span>}
       {dateOff(s) && <span className="badge badge-amber">Date on paper: {dmy(s.date!)}</span>}
       {r?.status === 'match' && <span className="badge badge-green">Matches bill {r.bill?.number}</span>}
-      {r?.status === 'amount' && <span className="badge badge-red">App bill {r.bill?.number} is {formatPaise(r.bill?.total_paise ?? 0)}</span>}
+      {r?.status === 'amount' && <span className="badge badge-amber" data-testid="scan-corrected">App bill {r.bill?.number} is {formatPaise(r.bill?.total_paise ?? 0)}: Save takes the app bill</span>}
+      {s.made && <span className="badge badge-green" data-testid="scan-made">Bill {s.made.number} made</span>}
       {r?.status === 'missing' && <span className="badge badge-red">No bill in app</span>}
       {r?.status === 'unread' && <span className="badge badge-amber">Total not read</span>}
     </>)
@@ -376,7 +477,7 @@ export default function ScanPage() {
 
   return (
     <section className="stack-lg">
-      <PageHeader title="Scan parchis" sub="Upload the day's bill-book PDF (or photos). Every page is read by AI, you check it, and it is compared with the bills in the app. Nothing is created or changed." />
+      <PageHeader title="Scan parchis" sub="Upload the day's bill-book PDF (or photos). AI reads every page and you check it. On Save, parchis already in the app take the app bill's numbers, and the rest become bills (on the chosen vehicle's loading)." />
       <Alert msg={msg} />
       <div className="card row-between" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -405,8 +506,8 @@ export default function ScanPage() {
           </div>
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn-sm" onClick={() => setSlips((l) => l.map((s) => (conf(s) === 'ok' && !dateOff(s) ? { ...s, reviewed: true } : s)))}>Mark clean ones checked</button>
-            <button type="button" className="primary" disabled={!!busy || saving || !live.length || needCheck > 0 || !file} onClick={() => void save()} data-testid="scan-save">
-              <Check size={16} aria-hidden="true" />{saving ? 'Saving…' : needCheck ? `Check ${needCheck} more` : 'Save scan'}</button>
+            <button type="button" className="primary" disabled={!!busy || saving || !live.length || needCheck > 0 || toFix > 0 || !file} onClick={() => void save()} data-testid="scan-save">
+              <Check size={16} aria-hidden="true" />{saving ? 'Saving…' : needCheck ? `Check ${needCheck} more` : toFix ? `Fix ${toFix} parchi` : toMake.length ? `Save scan + make ${toMake.length} bills` : 'Save scan'}</button>
             <button type="button" className="danger" disabled={saving} onClick={() => void discard()} data-testid="scan-discard"><Trash2 size={16} aria-hidden="true" /> Delete this PDF</button>
           </div>
           {live.length > 0 && <div className="row" style={{ gap: 14, flexWrap: 'wrap', flexBasis: '100%', fontSize: '0.9rem' }} data-testid="scan-pay" title="A bill with nothing written about payment counts as cash. Change How paid on a bill if that is wrong.">
@@ -469,6 +570,12 @@ export default function ScanPage() {
               </tr>)
             })}</tbody></table></div>
           <button type="button" className="btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => patch(s.key, (x) => ({ ...x, items: [...x.items, { item: '', qty: null, unit: null, rate: null, amount: null, doubt: false }] }))}><Plus size={14} aria-hidden="true" /> Add line</button>
+          {isNew(i) && paySplit(s).mode === 'cheque' && (
+            <div className="stack" style={{ gap: 6 }} data-testid="scan-cheque-fields"><b className="cell-sub">Cheque details (needed to make the bill)</b>
+              <ChequeFields value={s.cheque ?? emptyCheque(today)} today={today} shopId={s.shopId} showErrors
+                onChange={(c) => setSlips((l) => l.map((x) => (x.key === s.key ? { ...x, cheque: { ...(x.cheque ?? emptyCheque(today)), ...c } } : x)))} /></div>)}
+          {plans[i] && 'problem' in plans[i]! && <p className="alert alert-error" role="status" style={{ margin: 0 }} data-testid="scan-fix">To make this bill: {(plans[i] as { problem: string }).problem}</p>}
+          {plans[i] && 'prefill' in plans[i]! && <p className="cell-sub" style={{ margin: 0, color: 'var(--ok, #15803d)' }} data-testid="scan-ready">Ready: Save makes this bill{trip ? ` on ${vehicle}'s loading` : ' (counter bill)'}.</p>}
           {flagsOf(s).length > 0 && <ul className="cell-sub" style={{ margin: 0, paddingLeft: 18, color: 'var(--warn)' }}>{flagsOf(s).map((f, k) => (
             <li key={k}>{f.msg}
               {f.code === 'sum_mismatch' && f.suggest !== undefined && (
@@ -486,8 +593,8 @@ export default function ScanPage() {
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className={s.reviewed ? 'btn-sm' : 'btn-sm primary'} onClick={() => setSlips((l) => l.map((x) => (x.key === s.key ? { ...x, reviewed: !x.reviewed } : x)))} data-testid="scan-checked">
               <Check size={14} aria-hidden="true" /> {s.reviewed ? 'Checked (tap to undo)' : 'I checked this'}</button>
-            {s.entered ? <span className="badge badge-green" data-testid="scan-entered">Entered as bill {s.entered}</span>
-              : cross.rows[i]?.status !== 'match' && <button type="button" className="btn-sm primary" data-testid="scan-enter" disabled={!!busy || saving} onClick={() => void enter(s, i)}>Enter as parchi</button>}
+            {s.made ? null : s.entered ? <span className="badge badge-green" data-testid="scan-entered">Entered as bill {s.entered}</span>
+              : isNew(i) && <button type="button" className="btn-sm primary" data-testid="scan-enter" disabled={!!busy || saving} onClick={() => void enter(s, i)}>Enter as parchi</button>}
             <button type="button" className="btn-sm" onClick={() => setSlips((l) => l.map((x) => (x.key === s.key ? { ...x, removed: true } : x)))}><X size={14} aria-hidden="true" /> Not a parchi / remove</button>
           </div>
         </div>))}

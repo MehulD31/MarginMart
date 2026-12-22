@@ -58,3 +58,70 @@ export function buildPrefill(s: PrefillSlip, shop: ShopRow, action: string, day:
   } else part(p.cash, 'cash')
   return { prefill: out }
 }
+
+/** The action id of the UPI payment that goes with a cash + online bill: fixed for that bill, so it can never be recorded twice. */
+export const restAction = (a: string) => {
+  const h = a.replace(/-/g, ''); const r = h.slice(16) + h.slice(0, 16)
+  return `${r.slice(0, 8)}-${r.slice(8, 12)}-4${r.slice(13, 16)}-a${r.slice(17, 20)}-${r.slice(20, 32)}`
+}
+
+// ---- Save scan = enter the day (owner, 22 Dec 2026) ----
+// "Parchi amount is entered by hand, so it can't be wrong; the AI scan should be corrected." A parchi that already has its bill in the app takes
+// that bill's shop, items, total and payment, and the written names are learned from it. A parchi with no bill becomes a bill when the scan is saved.
+
+export interface AppBill { id: string; number: string; shop_id: string; total_paise: number; paid_paise?: number | null; mode: 'cash' | 'upi' | 'cheque'
+  lines: { variant_id: string; item: string; qty: number; price_paise: number }[] }
+type SlipLine = ScanSlip['items'][number] & { variantId?: string | null }
+type BillSlip = Omit<ScanSlip, 'items'> & { items: SlipLine[] }
+
+/** The parchi as the app bill says it is (the app bill was entered by hand and is right). */
+export function fromBill<S extends BillSlip>(s: S, b: AppBill): S {
+  const total = b.total_paise / 100
+  const paid = b.paid_paise == null ? total : b.paid_paise / 100
+  const payment = b.mode === 'upi' ? 'online' : b.mode === 'cheque' ? 'cheque' : paid < total - 0.5 ? 'credit' : 'cash'
+  const items = b.lines.map((l) => ({ item: l.item, qty: l.qty, unit: null, rate: l.price_paise / 100, amount: Math.round(l.qty * l.price_paise) / 100, doubt: false, variantId: l.variant_id }))
+  return { ...s, items, total, payment, paidAmount: payment === 'credit' ? paid : null, balance: payment === 'credit' ? Math.round((total - paid) * 100) / 100 : null, paid: null, flags: [] }
+}
+
+/** What the scan learns from a parchi whose bill is in the app: written item -> product, when the line is clear (same product picked, or one bill line with that amount). */
+export function learnItems(s: { items: SlipLine[] }, b: AppBill): { written: string; variant: string }[] {
+  const out: { written: string; variant: string }[] = []
+  for (const i of s.items) {
+    if (!aliasKey(i.item)) continue
+    if (i.variantId && b.lines.some((l) => l.variant_id === i.variantId)) { out.push({ written: i.item, variant: i.variantId }); continue }
+    const amt = i.amount ?? (i.qty !== null && i.rate !== null ? i.qty * i.rate : null)
+    if (amt === null) continue
+    const same = b.lines.filter((l) => Math.abs((l.qty * l.price_paise) / 100 - amt) <= 1)
+    if (same.length === 1) out.push({ written: i.item, variant: same[0].variant_id })
+  }
+  return out
+}
+
+export interface BillArgs { rpc: 'counter_sale_save_dated' | 'counter_sale_save_cheque'; args: Record<string, unknown>; upiRestPaise: number }
+/** The exact save call a parchi becomes (same RPCs as the bill form), or why it cannot be made yet. `planId` = the chosen vehicle's loading. */
+export function billArgs(p: SalePrefill, o: { planId?: string | null; today: string; cheque?: { no: string; bank: string; date: string; party: string } }): BillArgs {
+  const p_lines = p.lines.map((l) => ({ variant_id: l.variant_id, qty: l.qty, price_paise: Math.round(Number(l.rate) * 100) }))
+  const sub = p_lines.reduce((a, l) => a + Math.round(l.qty * l.price_paise), 0)
+  const p_discount = Math.max(0, Math.round(Number(p.discount || 0) * 100))
+  const total = sub - p_discount
+  const received = p.pay === 'none' ? 0 : p.pay === 'part' ? Math.round(Number(p.recv || 0) * 100) : null
+  // a truck bill keeps its trip's day; a counter bill for today keeps the current time
+  const p_day = o.planId || !p.day || p.day === o.today ? null : p.day
+  const base = { p_id: null, p_action: p.action, p_shop: p.shop.id, p_lines, p_discount, p_plan: o.planId ?? null, p_day }
+  if (p.mode === 'cheque') {
+    const c = o.cheque!
+    return { rpc: 'counter_sale_save_cheque', upiRestPaise: 0,
+      args: { ...base, p_amount: received, p_cheque: { no: c.no.trim(), bank: c.bank.trim(), date: c.date, party: c.party.trim() || null } } }
+  }
+  return { rpc: 'counter_sale_save_dated', upiRestPaise: p.upiRest && received !== null ? Math.max(0, total - received) : 0,
+    args: { ...base, p_mode: p.mode, p_account: null, p_received: received } }
+}
+
+/** Truck stock check over all the new bills together: variant -> pieces short (only the short ones). */
+export function truckShort(bills: { lines: { variant_id: string; qty: number }[] }[], left: Map<string, number>): Map<string, number> {
+  const need = new Map<string, number>()
+  for (const b of bills) for (const l of b.lines) need.set(l.variant_id, (need.get(l.variant_id) ?? 0) + l.qty)
+  const short = new Map<string, number>()
+  for (const [v, n] of need) { const have = left.get(v) ?? 0; if (n > have + 1e-9) short.set(v, Math.round((n - have) * 1000) / 1000) }
+  return short
+}

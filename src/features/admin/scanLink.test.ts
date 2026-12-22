@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aliasKey, autoVariant, buildPrefill, uuidFromHex } from './scanLink'
+import { aliasKey, autoVariant, billArgs, buildPrefill, fromBill, learnItems, restAction, truckShort, uuidFromHex } from './scanLink'
 
 const cat = [
   { variant_id: 'v-tetra', label: 'Slice Tetra 125 ml', trade_paise: 31500 },
@@ -56,5 +56,44 @@ describe('buildPrefill', () => {
   it('keeps the part paid in cash', () => {
     const r = buildPrefill(slip({ payment: 'credit', paidAmount: 40, balance: 60 }), shop, 'a', 'd')
     expect('prefill' in r && r.prefill).toMatchObject({ pay: 'part', recv: '40' })
+  })
+})
+
+describe('the app bill corrects the scan', () => {
+  const bill = { id: 'b1', number: 'C-12', shop_id: 's1', total_paise: 81000, paid_paise: 81000, mode: 'cash' as const,
+    lines: [{ variant_id: 'v400', item: 'Pepsi 400ml', qty: 1, price_paise: 53000 }, { variant_id: 'vaq', item: 'Aquafina 1L', qty: 2, price_paise: 14000 }] }
+  const read = { ...(slip({ total: 530, items: [line({ item: '1100 (Mix)', qty: 1, rate: 530, amount: 530, variantId: null }), line({ item: 'A.F', qty: 2, rate: 1110, amount: 280, variantId: null })] }) as object), shop: 'x', shopRoman: null, flags: [], doubt: [], note: null, billNo: '629' } as never
+  it('takes the bill total, items and payment', () => {
+    const s = fromBill(read, bill) as unknown as { total: number; items: { variantId: string; rate: number }[]; payment: string }
+    expect(s.total).toBe(810); expect(s.items.map((i) => i.variantId)).toEqual(['v400', 'vaq']); expect(s.items[1].rate).toBe(140); expect(s.payment).toBe('cash')
+  })
+  it('a part-paid bill becomes baki with the cash part', () => {
+    const s = fromBill(read, { ...bill, paid_paise: 30000 }) as unknown as { payment: string; paidAmount: number; balance: number }
+    expect(s).toMatchObject({ payment: 'credit', paidAmount: 300, balance: 510 })
+  })
+  it('learns written names from lines it can place', () => {
+    expect(learnItems(read, bill)).toEqual([{ written: '1100 (Mix)', variant: 'v400' }, { written: 'A.F', variant: 'vaq' }])
+  })
+})
+
+describe('a parchi becomes a bill', () => {
+  const p = { action: 'a', shop, lines: [{ variant_id: 'v', qty: 2, rate: '315' }], mode: 'cash' as const, pay: 'full' as const, day: '2026-12-21' }
+  it('a truck bill keeps the trip day and goes on the loading', () => {
+    expect(billArgs(p, { planId: 'plan', today: '2026-12-22' })).toMatchObject({ rpc: 'counter_sale_save_dated', args: { p_plan: 'plan', p_day: null, p_mode: 'cash', p_received: null, p_lines: [{ price_paise: 31500 }] } })
+  })
+  it('a counter bill of an earlier day carries its date', () => expect(billArgs(p, { today: '2026-12-22' }).args.p_day).toBe('2026-12-21'))
+  it('cash + online: cash received, the rest as UPI', () => {
+    expect(billArgs({ ...p, pay: 'part', recv: '300', upiRest: true }, { today: '2026-12-21' })).toMatchObject({ upiRestPaise: 33000, args: { p_received: 30000 } })
+  })
+  it('cheque uses the cheque save with its details', () => {
+    expect(billArgs({ ...p, mode: 'cheque' }, { today: 'x', cheque: { no: '123456', bank: ' SBI ', date: '2026-12-21', party: '' } }))
+      .toMatchObject({ rpc: 'counter_sale_save_cheque', args: { p_amount: null, p_cheque: { no: '123456', bank: 'SBI', party: null } } })
+  })
+  it('truck stock is checked over all new bills together', () => {
+    expect([...truckShort([{ lines: [{ variant_id: 'v', qty: 2 }] }, { lines: [{ variant_id: 'v', qty: 2 }] }], new Map([['v', 3]]))]).toEqual([['v', 1]])
+  })
+  it('the UPI part has its own fixed action id', () => {
+    const a = '0123abcd-4567-4ef0-89ab-cdef01234567'
+    expect(restAction(a)).toBe(restAction(a)); expect(restAction(a)).not.toBe(a)
   })
 })
