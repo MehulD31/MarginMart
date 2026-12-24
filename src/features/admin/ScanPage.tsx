@@ -11,7 +11,7 @@ import { useConfirm } from '../../shared/ui/confirm'
 import { Alert, Empty, PageHeader, Sheet, Skeleton, type Msg } from '../../shared/ui/kit'
 import { checkSlip, confidence, dayPay, lineSum, matchBills, paySplit, nameScore, num, rateFlags, readPage, usualRates, type ReaderInfo, type ScanBill, type ScanFlag, type ScanSlip } from '../../shared/parchiScan.js'
 import { checkRate, priceFlags, type PriceRow } from '../../shared/parchiPrice.js'
-import { aliasKey, autoVariant, billArgs, buildPrefill, fromBill, learnItems, restAction, truckShort, uuidFromHex, type AppBill } from './scanLink'
+import { POOL_ID, POOL_LABEL, aliasKey, autoVariant, billArgs, expandPool, poolMembers, buildPrefill, fromBill, learnItems, restAction, truckShort, uuidFromHex, type AppBill } from './scanLink'
 import { ChequeFields } from './ChequeFields'
 import { CHEQUE_KEYS, chequeProblem, emptyCheque, type ChequeDraft } from './cheque'
 import { useTripDetail } from './trips'
@@ -40,6 +40,7 @@ interface PageRead { n: number; image: string; state: 'wait' | 'reading' | 'done
 interface ShopRow { id: string; name: string; owner_name: string | null; locality: string | null; code: string | null; phone: string | null; lat: number | null; lng: number | null }
 interface SavedBatch { id: string; day: string; file_name: string; slips: number; total_paise: number; matched: number; differ: number; missing: number; extra: number; edited: number; created_at: string; file_hash: string; pages: number; vehicle: string | null }
 
+const hm = (t: string) => new Date(t).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' })
 const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
 const rup = (n: number | null | undefined) => (n === null || n === undefined ? '' : String(n))
 const paise = (n: number | null) => (n === null ? null : Math.round(n * 100))
@@ -93,7 +94,6 @@ function ShopPick({ shops, labels, valueId, text, paper, onPick, onText, stops }
       return a.r - b.r || inName(b.s) - inName(a.s) || b.n - a.n || a.s.name.localeCompare(b.s.name)   // shop name before owner / area matches
     })
     .slice(0, 12)
-  const hm = (t: string) => new Date(t).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' })
   const pick = (id: string) => { onPick(id); setQ(null); setOpen(false) }
   return (
     <div style={{ position: 'relative' }}>
@@ -273,9 +273,40 @@ export default function ScanPage() {
   const tripD = useTripDetail(trip?.id)
   const truckLeft = useMemo(() => new Map((tripD.data?.items ?? []).map((i) => [i.variant_id, Math.max(0, i.left)])), [tripD.data])
   const labelOf = useMemo(() => new Map(catalog.map((c) => [c.variant_id ?? '', c.label])), [catalog])
+  // ---- what can be picked (owner, 24 Dec 2026): with a vehicle only what that truck still has (loaded - came back - delivered - billed), with
+  // the cases left; 400 ml of all flavours is one pool. Without a vehicle: the godown's stock. ----
+  const pool = useMemo(() => poolMembers(catalog as (PriceRow & { units?: number })[]), [catalog])
+  const poolIds = useMemo(() => new Set(pool.map((m) => m.id)), [pool])
+  const truckMode = !!trip && !!tripD.data
+  const availBase = useMemo(() => (truckMode ? truckLeft : new Map(catalog.flatMap((c) => (c.variant_id && typeof (c as { on_hand?: number }).on_hand === 'number' ? [[c.variant_id, (c as { on_hand?: number }).on_hand!] as [string, number]] : [])))), [truckMode, truckLeft, catalog])
+  const hasRow = (i: { item: string; qty: number | null; rate: number | null; amount: number | null }) => !!((i.item ?? '').trim() || i.qty || i.rate || i.amount)
+  /** Cases the OTHER new parchis of this scan already take of a product (the pool counts all 400 ml flavours together). Ones already in the app are already off the truck. */
+  const usedByOthers = (id: string, own?: { key: string; k: number }) => {
+    let n = 0
+    live.forEach((s, i) => { if (!isNew(i)) return; s.items.forEach((it, k) => { if (own && s.key === own.key && k === own.k) return
+      const v = it.variantId; if (!v || !it.qty) return
+      if (id === POOL_ID ? (v === POOL_ID || poolIds.has(v)) : v === id) n += it.qty }) })
+    return n
+  }
+  const leftOf = (id: string, own?: { key: string; k: number }) => {
+    const base = id === POOL_ID ? (pool.length ? pool.reduce((a, m) => a + (availBase.get(m.id) ?? 0), 0) : undefined) : availBase.get(id)
+    return base === undefined ? null : Math.round((base - usedByOthers(id, own)) * 100) / 100
+  }
+  const optionsFor = (s: Slip, k: number) => {
+    const own = { key: s.key, k }
+    const cur = s.items[k].variantId ?? ''
+    const base: { id: string; label: string }[] = truckMode
+      ? (tripD.data?.items ?? []).filter((x) => x.loaded > 0 && !poolIds.has(x.variant_id)).map((x) => ({ id: x.variant_id, label: x.label }))
+      : catalog.filter((c) => c.variant_id && !poolIds.has(c.variant_id)).map((c) => ({ id: c.variant_id!, label: c.label }))
+    const poolOn = pool.length > 0 && (!truckMode || pool.some((m) => availBase.has(m.id)))
+    const list = [...(poolOn ? [{ id: POOL_ID, label: POOL_LABEL }] : []), ...base]
+    if (cur && !list.some((o) => o.id === cur)) list.push({ id: cur, label: `${labelOf.get(cur) ?? 'Product'} (not on this truck)` })
+    return list.map((o) => { const left = leftOf(o.id, own); return { ...o, left, disabled: left !== null && left <= 0 && o.id !== cur } })
+  }
   const isNew = (i: number) => !live[i]?.entered && !live[i]?.made && (cross.rows[i]?.status === 'missing' || cross.rows[i]?.status === 'unread')
   /** Per parchi: null = nothing to make (already in the app), { prefill } = ready to become a bill, { problem } = what to fix first. */
   const plans = useMemo(() => {
+    const avail = new Map(availBase)
     const out = live.map((s, i): { problem: string } | { prefill: SalePrefill } | null => {
       if (!isNew(i)) return null
       const shop = shops.find((x) => x.id === s.shopId)
@@ -288,7 +319,10 @@ export default function ScanPage() {
       if (vehicle && tripQ.isLoading) return { problem: `Looking up ${vehicle}'s loading…` }
       if (trip && tripD.data?.plan.status === 'closed') return { problem: `${vehicle}'s trip of ${dmy(day)} is closed. Reopen it on the Loading page, then Save.` }
       if (vehicle && !trip) return { problem: `${vehicle} has no loading on ${dmy(day)}. Make the loading first, or choose "No vehicle".` }
-      return b
+      // 400 ml of any flavour is one pool: the bill takes the written flavour first, then whichever still has stock
+      const ex = expandPool(b.prefill.lines, s.items.filter(hasRow).map((r) => r.item), avail, pool)
+      if ('problem' in ex) return { problem: ex.problem }
+      return { prefill: { ...b.prefill, lines: ex.lines } }
     })
     if (trip) {
       const ready = out.flatMap((p) => (p && 'prefill' in p ? [p.prefill] : []))
@@ -301,7 +335,7 @@ export default function ScanPage() {
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps -- isNew reads live/cross, listed here
-  }, [live, cross, shops, day, today, vehicle, trip, tripQ.isLoading, tripD.data, truckLeft, labelOf, t])
+  }, [live, cross, shops, day, today, vehicle, trip, tripQ.isLoading, tripD.data, truckLeft, labelOf, t, availBase, pool])
   const toFix = plans.filter((p) => p && 'problem' in p).length
   const toMake = plans.filter((p) => p && 'prefill' in p) as { prefill: SalePrefill }[]
   const makeTotal = toMake.reduce((a, p) => a + p.prefill.lines.reduce((x, l) => x + l.qty * Number(l.rate), 0) - Number(p.prefill.discount || 0), 0)
@@ -520,7 +554,7 @@ export default function ScanPage() {
   }
   const pickProduct = (s: Slip, k: number, id: string) => {
     setItem(s.key, k, { variantId: id || null })
-    if (id) remember('item', s.items[k].item, id)
+    if (id && id !== POOL_ID) remember('item', s.items[k].item, id)   // 400 ml is always the pool: nothing to remember
   }
 
   /** Opens the normal bill form filled in from the parchi. The manager checks it and taps its own Save, so every check of a normal bill applies. */
@@ -532,8 +566,11 @@ export default function ScanPage() {
       body: `The app has bill ${r.bill?.number} for ${formatPaise(r.bill?.total_paise ?? 0)} on this day. Enter this parchi as one more bill only if it is a different sale.` }))) return
     const idx = Number(s.key.split('-')[1])
     const action = uuidFromHex(await sha256(new TextEncoder().encode(`${file.hash}|${s.page}|${idx}`).buffer as ArrayBuffer))
-    const b = buildPrefill(s, shop, action, day)
-    if ('problem' in b) { setMsg({ kind: 'warn', text: b.problem }); return }
+    const b0 = buildPrefill(s, shop, action, day)
+    if ('problem' in b0) { setMsg({ kind: 'warn', text: b0.problem }); return }
+    const ex = expandPool(b0.prefill.lines, s.items.filter(hasRow).map((r) => r.item), new Map(availBase), pool)
+    if ('problem' in ex) { setMsg({ kind: 'warn', text: ex.problem }); return }
+    const b = { prefill: { ...b0.prefill, lines: ex.lines } }
     // a vehicle is chosen: the bill goes on that vehicle's loading for the day (stock comes off that truck, like a bill made on the Loading page)
     if (vehicle && tripQ.isLoading) { setMsg({ kind: 'warn', text: 'Still looking up the loading of this vehicle. Try again in a second.' }); return }
     if (vehicle && !trip) { setMsg({ kind: 'warn', text: `${vehicle} has no loading on ${dmy(day)}. Make the loading first, or choose "No vehicle" to enter it as a counter bill.` }); return }
@@ -610,6 +647,26 @@ export default function ScanPage() {
       {pages.filter((p) => p.state === 'done' && (p.note || p.unreadable.length)).map((p) => (
         <div key={p.n} className="alert alert-warn" role="status"><span>Page {p.n}: {[p.note, ...p.unreadable].filter(Boolean).join(' · ')}</span></div>))}
 
+      {vehicle && route.length > 0 && live.length > 0 && (() => {
+        // the truck's day, parchi by parchi: when it was near each shop, in the order of the parchis (a time earlier than the parchi before = out of order)
+        let last = ''
+        const rows = live.map((s) => {
+          const at = s.shopId ? route.find((v) => v.shopId === s.shopId)?.at ?? null : null
+          const off = !!at && !!last && at < last
+          if (at) last = at
+          return { s, at, off }
+        })
+        const found = rows.filter((r) => r.at).length
+        return (
+          <details className="card" data-testid="scan-route-card">
+            <summary style={{ cursor: 'pointer' }}><b>Truck route · {vehicle} · {dmy(day)}</b> <span className="cell-sub">{found} of {live.length} parchis have a stop time</span></summary>
+            <div className="stack" style={{ gap: 4, marginTop: 8 }}>{rows.map(({ s, at, off }) => (
+              <div key={s.key} className="row-between" style={{ gap: 8 }}>
+                <span>Page {s.page} · {s.shopId ? labels.get(s.shopId)?.split(' · ')[0] : (s.shopRoman || s.shop || '(no shop)')}</span>
+                <span className={at ? (off ? 'badge badge-amber' : 'badge badge-green') : 'badge'}>{at ? `${hm(at)}${off ? ' · out of order' : ''}` : 'no stop found'}</span>
+              </div>))}</div>
+          </details>)
+      })()}
       {live.map((s, i) => (
         <div key={s.key} className="card stack" style={{ gap: 10 }} data-testid="scan-slip">
           <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -627,12 +684,11 @@ export default function ScanPage() {
                 const sh = shops.find((x) => x.id === s.shopId)
                 // a linked shop with a location that the truck never came near that day: probably the wrong shop
                 if (sh && sh.lat != null && !route.some((v) => v.shopId === sh.id)) return <span className="badge badge-amber" data-testid="scan-not-on-route" style={{ alignSelf: 'flex-start', whiteSpace: 'normal' }}>{vehicle} did not stop near this shop on {dmy(day)}</span>
-                if (s.shopId) return null
+                if (s.shopId) { const at = route.find((v) => v.shopId === s.shopId)?.at; return at ? <span className="badge badge-blue" data-testid="scan-truck-time" style={{ alignSelf: 'flex-start' }}>📍 Truck was here at {hm(at)}</span> : null }
                 // unlinked: the truck's stops between the parchi before and the one after (only when that narrows it to a few)
                 const used = new Set(live.map((x) => x.shopId).filter(Boolean) as string[])
                 const stops = windowOf(live, i, route).filter((v) => !used.has(v.shopId))
                 if (!stops.length || stops.length > 6) return null
-                const hm = (t: string) => new Date(t).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' })
                 return <span className="row" style={{ gap: 6, flexWrap: 'wrap' }} data-testid="scan-route-stops"><span className="cell-sub">Truck stopped near:</span>
                   {stops.map((v) => { const x = shops.find((y) => y.id === v.shopId); return x && <button key={v.shopId} type="button" className="btn-sm" onClick={() => linkShop(s, x.id)}>{x.name} · {hm(v.at)}</button> })}</span>
               })()}</label>
@@ -655,8 +711,8 @@ export default function ScanPage() {
               return (<tr key={k} style={bad ? { background: '#fffbeb' } : undefined}>
                 <td><input aria-label="Item" value={it.item} style={{ minWidth: 110 }} onChange={(e) => setItem(s.key, k, { item: e.target.value })} />
                   <select aria-label="Product" data-testid="scan-product" value={it.variantId ?? ''} style={{ marginTop: 4, minWidth: 140, maxWidth: 220 }} onChange={(e) => pickProduct(s, k, e.target.value)}>
-                    <option value="">{it.variantId === undefined || it.variantId === null ? 'Pick the product…' : ''}</option>
-                    {catalog.filter((c) => c.variant_id).map((c) => <option key={c.variant_id} value={c.variant_id}>{c.label}</option>)}</select></td>
+                    <option value="">{it.variantId === undefined || it.variantId === null ? (truckMode ? `Pick from ${vehicle}…` : 'Pick the product…') : ''}</option>
+                    {optionsFor(s, k).map((o) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}{o.left !== null ? ` · ${o.left} left` : ''}</option>)}</select></td>
                 <td className="num"><NumBox label="Qty" value={it.qty} onCommit={(n) => setItem(s.key, k, { qty: n })} /></td>
                 <td className="num"><NumBox label="Rate" value={it.rate} onCommit={(n) => setItem(s.key, k, { rate: n })} /></td>
                 <td className="num"><NumBox label="Amount" wide value={it.amount} onCommit={(n) => setItem(s.key, k, { amount: n })} /></td>

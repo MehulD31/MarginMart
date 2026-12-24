@@ -10,6 +10,7 @@ export const aliasKey = (s: string | null | undefined) => String(s ?? '').toLowe
 /** The product a scanned line most likely is: what the manager linked before, else the one price-list product that fits the name and the rate.
  *  Several fit (400 ml Pepsi / 7UP / Mirinda, cans) = null, the manager picks. */
 export function autoVariant(item: string, rate: number | null, catalog: PriceRow[], alias: Map<string, string>): string | null {
+  if (isPoolText(item) && poolMembers(catalog).length) return POOL_ID   // 400 ml, any flavour: one pool
   const a = alias.get(aliasKey(item))
   if (a && catalog.some((c) => c.variant_id === a)) return a
   const c = candidates(item, catalog).filter((r) => r.variant_id)
@@ -124,4 +125,47 @@ export function truckShort(bills: { lines: { variant_id: string; qty: number }[]
   const short = new Map<string, number>()
   for (const [v, n] of need) { const have = left.get(v) ?? 0; if (n > have + 1e-9) short.set(v, Math.round((n - have) * 1000) / 1000) }
   return short
+}
+
+// ---- 400 ml as one pool (owner, 24 Dec 2026) ----
+// The manager writes "400 (P)", "400 (D)", "400 (MD)", "400 (7up)" or "400 (Mix)" and the truck was loaded with the flavours together, so the
+// parchi line is picked as "400 ml PET (all flavours)" and stock is counted for all flavours together. On Save the bill takes the written flavour
+// first and any other 400 ml flavour that still has stock for the rest (most left first). The page never asks which flavour to fill.
+export const POOL_ID = 'pool:400'
+export const POOL_LABEL = '400 ml PET (all flavours)'
+/** "400", "400 (P)", "400ml mix": a 400 ml PET line (not a can, not 1400 / 4000). */
+export const isPoolText = (t: string | null | undefined) => /(^|[^\d.])400(?!\d)/.test(String(t ?? '')) && !/\bcan\b|कैन/i.test(String(t ?? ''))
+export interface PoolMember { id: string; label: string; units: number }
+/** The 400 ml PET variants of the price list. */
+export const poolMembers = (cat: { variant_id?: string; label: string; units?: number }[]): PoolMember[] =>
+  cat.filter((c) => c.variant_id && /400\s?ml\s?PET/i.test(c.label)).map((c) => ({ id: c.variant_id!, label: c.label, units: c.units ?? 30 }))
+/** Which flavour the manager's letters name: P = Pepsi, D / MD = Mountain Dew, 7up, Mirinda. null = Mix or nothing (any flavour). */
+export function flavourOf(text: string | null | undefined): RegExp | null {
+  const t = String(text ?? '').toLowerCase().replace(/400/g, ' ')
+  if (/7\s?up|सेवन/.test(t)) return /^7\s?up/i
+  if (/mirinda|मिरिंडा|\bmir\b/.test(t)) return /^mirinda/i
+  if (/\bm\.?d\.?\b|dew|ड्यू|\bd\b/.test(t)) return /dew/i
+  if (/\bp\b|pepsi|पेप्सी/.test(t) && !/black/.test(t)) return /^pepsi(?! black)/i
+  return null
+}
+export interface SaleLine { variant_id: string; qty: number; rate: string }
+/** Turns pool lines into real bill lines out of what is left (`avail`: variant -> cases, changed as it is used) and takes the other lines off `avail`.
+ *  `texts[i]` is what was written on line i. A line short of stock is a problem, never a silent change. */
+export function expandPool(lines: SaleLine[], texts: string[], avail: Map<string, number>, members: PoolMember[]): { lines: SaleLine[] } | { problem: string } {
+  const out: SaleLine[] = []
+  for (const [k, l] of lines.entries()) {
+    if (l.variant_id !== POOL_ID) { avail.set(l.variant_id, Math.max(0, (avail.get(l.variant_id) ?? 0) - l.qty)); out.push(l); continue }
+    if (!members.length) return { problem: 'No 400 ml products found in the price list.' }
+    const units = members[0].units
+    const want = flavourOf(texts[k])
+    const left = (m: PoolMember) => Math.floor((avail.get(m.id) ?? 0) * m.units + 1e-6)
+    const order = [...members.filter((m) => want?.test(m.label)), ...members.filter((m) => !want?.test(m.label)).sort((a, b) => left(b) - left(a))]
+    let need = Math.round(l.qty * units)
+    const total = members.reduce((a, m) => a + left(m), 0)
+    if (need > total) return { problem: `400 ml: only ${Math.round((total / units) * 100) / 100} cases left of all flavours together, this parchi needs ${l.qty}.` }
+    const parts = new Map<string, number>()
+    for (const m of order) { if (need <= 0) break; const t = Math.min(need, left(m)); if (t > 0) { parts.set(m.id, (parts.get(m.id) ?? 0) + t); need -= t; avail.set(m.id, (avail.get(m.id) ?? 0) - t / m.units) } }
+    for (const [id, pcs] of parts) out.push({ variant_id: id, qty: Math.round((pcs / units) * 1e6) / 1e6, rate: l.rate })
+  }
+  return { lines: out }
 }

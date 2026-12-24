@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aliasKey, autoVariant, billArgs, buildPrefill, fromBill, learnItems, restAction, truckShort, uuidFromHex } from './scanLink'
+import { POOL_ID, aliasKey, autoVariant, billArgs, expandPool, flavourOf, isPoolText, poolMembers, buildPrefill, fromBill, learnItems, restAction, truckShort, uuidFromHex } from './scanLink'
 
 const cat = [
   { variant_id: 'v-tetra', label: 'Slice Tetra 125 ml', trade_paise: 31500 },
@@ -95,5 +95,46 @@ describe('a parchi becomes a bill', () => {
   it('the UPI part has its own fixed action id', () => {
     const a = '0123abcd-4567-4ef0-89ab-cdef01234567'
     expect(restAction(a)).toBe(restAction(a)); expect(restAction(a)).not.toBe(a)
+  })
+})
+
+describe('400 ml as one pool', () => {
+  const cat = [
+    { variant_id: 'p7', label: '7UP 400ml PET All Flavours', trade_paise: 53000, units: 30 }, { variant_id: 'pm', label: 'Mirinda 400ml PET All Flavours', trade_paise: 53000, units: 30 },
+    { variant_id: 'pd', label: 'Mountain Dew 400ml PET All Flavours', trade_paise: 53000, units: 30 }, { variant_id: 'pp', label: 'Pepsi 400ml PET All Flavours', trade_paise: 53000, units: 30 },
+    { variant_id: 'pb', label: 'Pepsi Black 400ml PET All Flavours', trade_paise: 53000, units: 30 }, { variant_id: 'can', label: 'Mirinda 300ml Can', trade_paise: 53000, units: 24 },
+  ]
+  const members = poolMembers(cat)
+  it('knows what a 400 line is', () => {
+    expect(['400 (P)', '400 (MD)', '400 (Mix)', '400', '400ml'].every(isPoolText)).toBe(true)
+    expect(['Aquafina 1L', '1400', '4000', 'Mirinda 400 can'].some(isPoolText)).toBe(false)
+    expect(members.map((m) => m.id)).toEqual(['p7', 'pm', 'pd', 'pp', 'pb'])
+  })
+  it('a 400 line is picked as the pool, whatever the price', () => {
+    expect(autoVariant('400 (P)', 530, cat, new Map())).toBe(POOL_ID)
+    expect(autoVariant('400 (Mix)', 520, cat, new Map([['400mix', 'pp']]))).toBe(POOL_ID)
+  })
+  it('letters name the flavour', () => {
+    const f = (t: string) => cat.find((c) => flavourOf(t)?.test(c.label))?.variant_id ?? null
+    expect([f('400 (P)'), f('400 (D)'), f('400 (MD)'), f('400 (7up)'), f('400 (Mirinda)'), f('400 (Mix)'), f('400')]).toEqual(['pp', 'pd', 'pd', 'p7', 'pm', null, null])
+  })
+  const lines = (qty: number): { variant_id: string; qty: number; rate: string }[] => [{ variant_id: POOL_ID, qty, rate: '530' }]
+  it('takes the written flavour first, then the flavour with most left', () => {
+    const avail = new Map([['pp', 2], ['pd', 6], ['p7', 5], ['pm', 5]])
+    expect(expandPool(lines(3), ['400 (P)'], avail, members)).toEqual({ lines: [{ variant_id: 'pp', qty: 2, rate: '530' }, { variant_id: 'pd', qty: 1, rate: '530' }] })
+    expect(avail.get('pp')).toBe(0); expect(avail.get('pd')).toBe(5)
+  })
+  it('Mix takes the flavour with the most left', () => {
+    expect(expandPool(lines(1), ['400 (Mix)'], new Map([['pp', 2], ['pd', 6], ['p7', 5]]), members)).toEqual({ lines: [{ variant_id: 'pd', qty: 1, rate: '530' }] })
+  })
+  it('works in pieces and stops when all flavours together are short', () => {
+    const r = expandPool(lines(0.5), ['400 (D)'], new Map([['pd', 0.2], ['pp', 1]]), members) as { lines: { variant_id: string; qty: number }[] }
+    expect(r.lines.map((l) => l.variant_id)).toEqual(['pd', 'pp']); expect(r.lines.reduce((a, l) => a + l.qty, 0)).toBeCloseTo(0.5, 5)
+    expect(expandPool(lines(3), ['400'], new Map([['pd', 1], ['pp', 1]]), members)).toMatchObject({ problem: expect.stringContaining('only 2 cases left') })
+  })
+  it('other lines just come off the stock', () => {
+    const avail = new Map([['x', 3]])
+    expect(expandPool([{ variant_id: 'x', qty: 2, rate: '100' }], ['x'], avail, members)).toEqual({ lines: [{ variant_id: 'x', qty: 2, rate: '100' }] })
+    expect(avail.get('x')).toBe(1)
   })
 })
