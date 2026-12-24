@@ -226,6 +226,32 @@ export default function ScanPage() {
   const catQ = useQuery({ queryKey: ['scan-catalog'], queryFn: () => must<PriceRow[]>(supabase.rpc('counter_catalog')), staleTime: 10 * 60_000 })
   const catalog = useMemo(() => catQ.data ?? [], [catQ.data])
   useEffect(() => { fresh.current = { shops, alias, catalog } }, [shops, alias, catalog])   // read by the page reader, which outlives a render
+  /** Picks the product of every line that has none (remembered name, the 400 ml pool, one clear price-list match) and drops the reader's "unsure" on a
+   *  line whose product is now known, whose qty x rate = amount and whose rate fits the price list (owner, 24 Dec 2026: "clearly written 7up, why again
+   *  asking?"). Returns the same object when nothing changes. */
+  const settleSlip = (s: Slip): Slip => {
+    const { alias, catalog } = fresh.current
+    if (!catalog.length) return s
+    const cleared = new Set<number>()
+    let changed = false
+    const items = s.items.map((it, k) => {
+      const v = it.variantId || autoVariant(it.item, it.rate, catalog, alias.item) || null
+      const adds = it.qty != null && it.rate != null && it.amount != null && Math.abs(it.qty * it.rate - it.amount) <= Math.max(1, it.amount * 0.005)
+      const sure = !!v && adds && checkRate(it.item, it.rate, catalog).ok
+      const doubt = sure ? false : it.doubt
+      if (v === (it.variantId ?? null) && doubt === it.doubt) return it
+      changed = true
+      if (it.doubt && !doubt) cleared.add(k)
+      return { ...it, variantId: v, doubt }
+    })
+    return changed ? { ...s, items, flags: s.flags.filter((f) => !(f.code === 'line_doubt' && f.line !== undefined && cleared.has(f.line))) } : s
+  }
+  // a scan that was read before the catalog loaded, or restored from the saved draft, gets its products picked too
+  useEffect(() => {
+    if (!draftReady || !catalog.length) return
+    const id = window.setTimeout(() => setSlips((l) => { const n = l.map(settleSlip); return n.some((x, i) => x !== l[i]) ? n : l }), 0)   // after fresh.current is updated
+    return () => window.clearTimeout(id)
+  }, [draftReady, catalog, alias])
   // ---- the truck's live route (owner, 22 Dec 2026): where it stopped, in order, helps link the shops ----
   /** The shops the vehicle's GPS came within 60 m of on that day (IST), in the order it reached them. [] = no GPS for it. */
   const loadRoute = async (vName: string, d: string): Promise<Visit[]> => {
@@ -410,7 +436,7 @@ export default function ScanPage() {
         const mine: Slip[] = r.slips.map((s, i) => {
           const g = s.shopRoman || s.shop ? guess(s.shopRoman || s.shop, !s.alt?.shop, s.shop) : null   // two readers that disagree on the name = the manager picks
           const items = s.items.map((it) => ({ ...it, variantId: autoVariant(it.item, it.rate, fresh.current.catalog, fresh.current.alias.item) }))
-          return { ...s, items, key: `${p.n}-${i}-${Date.now()}`, paper: s.shopRoman ?? '', page: p.n, shopId: g?.id ?? null, shopRoman: g ? g.name : s.shopRoman, reviewed: false, edited: false, removed: false, okPrice: [] }
+          return settleSlip({ ...s, items, key: `${p.n}-${i}-${Date.now()}`, paper: s.shopRoman ?? '', page: p.n, shopId: g?.id ?? null, shopRoman: g ? g.name : s.shopRoman, reviewed: false, edited: false, removed: false, okPrice: [] })
         })
         setSlips((l) => [...l.filter((x) => x.page !== p.n), ...mine].sort((a, b) => a.page - b.page))
         setPages((ps) => ps.map((x) => (x.n === p.n ? { ...x, state: 'done', readers: r.readers, unreadable: r.unreadable, note: mine.length ? undefined : 'No bill found on this page' } : x)))
