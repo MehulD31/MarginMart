@@ -11,7 +11,7 @@ import { useConfirm } from '../../shared/ui/confirm'
 import { Alert, Empty, PageHeader, Sheet, Skeleton, type Msg } from '../../shared/ui/kit'
 import { checkSlip, confidence, dayPay, lineSum, matchBills, paySplit, nameScore, num, rateFlags, readPage, usualRates, type ReaderInfo, type ScanBill, type ScanFlag, type ScanSlip } from '../../shared/parchiScan.js'
 import { checkRate, priceFlags, type PriceRow } from '../../shared/parchiPrice.js'
-import { POOL_ID, POOL_LABEL, aliasKey, autoVariant, billArgs, expandPool, poolMembers, buildPrefill, fromBill, learnItems, restAction, truckShort, uuidFromHex, type AppBill } from './scanLink'
+import { POOL_ID, POOL_LABEL, aliasKey, piecesMode, type UnitInfo, autoVariant, billArgs, expandPool, poolMembers, buildPrefill, fromBill, learnItems, restAction, truckShort, uuidFromHex, type AppBill } from './scanLink'
 import { ChequeFields } from './ChequeFields'
 import { CHEQUE_KEYS, chequeProblem, emptyCheque, type ChequeDraft } from './cheque'
 import { useTripDetail } from './trips'
@@ -21,6 +21,7 @@ import { CounterSaleForm, type SalePrefill } from './CounterSaleForm'
 import { clearScanDraft, loadScanDraft, saveScanDraft } from './scanDraft'
 import { NewShopForm } from './NewShopForm'
 import { filesToPages, sha256 } from './scanFile'
+import { qtyText } from '../../shared/cases'
 import { todayIST } from './opsData'
 import type { CounterBill } from './CounterSaleForm'
 
@@ -180,7 +181,7 @@ export default function ScanPage() {
   const shops = useMemo(() => shopsQ.data ?? [], [shopsQ.data])
   const vehiclesQ = useQuery({ queryKey: ['scan-vehicles'], queryFn: () => must<{ id: string; name: string }[]>(supabase.from('vehicle').select('id, name').eq('active', true).order('name')) })
   /** The chosen vehicle's loading (trip) on the parchis' day: bills entered from this scan go on that trip, so stock comes off that truck. */
-  const tripQ = useQuery({ queryKey: ['scan-trip', day, vehicle], enabled: !!vehicle,
+  const tripQ = useQuery({ queryKey: ['scan-trip', day, vehicle, !!vehiclesQ.data], enabled: !!vehicle && !!vehiclesQ.data,
     queryFn: async () => {
       const v = (vehiclesQ.data ?? []).find((x) => x.name === vehicle)
       if (!v) return null
@@ -279,6 +280,13 @@ export default function ScanPage() {
   const poolIds = useMemo(() => new Set(pool.map((m) => m.id)), [pool])
   const truckMode = !!trip && !!tripD.data
   const availBase = useMemo(() => (truckMode ? truckLeft : new Map(catalog.flatMap((c) => (c.variant_id && typeof (c as { on_hand?: number }).on_hand === 'number' ? [[c.variant_id, (c as { on_hand?: number }).on_hand!] as [string, number]] : [])))), [truckMode, truckLeft, catalog])
+  /** Case price and pieces per case of a product (the 400 ml pool: its first flavour), to tell 6 loose pieces from 6 cases. */
+  const unitInfo = (id: string): UnitInfo | null => {
+    const c = catalog.find((x) => x.variant_id === (id === POOL_ID ? pool[0]?.id : id)) as (PriceRow & { units?: number }) | undefined
+    return c && c.units ? { casePrice: c.trade_paise / 100, units: c.units } : null
+  }
+  const unitsOfId = (id: string) => unitInfo(id)?.units ?? 1
+  const caseWords = { case: t('qty.case'), cases: t('qty.cases'), pcs: t('qty.pcs') }
   const hasRow = (i: { item: string; qty: number | null; rate: number | null; amount: number | null }) => !!((i.item ?? '').trim() || i.qty || i.rate || i.amount)
   /** Cases the OTHER new parchis of this scan already take of a product (the pool counts all 400 ml flavours together). Ones already in the app are already off the truck. */
   const usedByOthers = (id: string, own?: { key: string; k: number }) => {
@@ -311,7 +319,7 @@ export default function ScanPage() {
       if (!isNew(i)) return null
       const shop = shops.find((x) => x.id === s.shopId)
       if (!shop) return { problem: 'Link the shop (pick it from the list, or "Add as new shop").' }
-      const b = buildPrefill(s, shop, 'pending', day)
+      const b = buildPrefill(s, shop, 'pending', day, unitInfo)
       if ('problem' in b) return b
       const low = b.prefill.lines.findIndex((l) => Number(l.rate) < 20)
       if (low >= 0) return { problem: `Line ${low + 1}: rate ₹${b.prefill.lines[low].rate} is too low.` }
@@ -566,7 +574,7 @@ export default function ScanPage() {
       body: `The app has bill ${r.bill?.number} for ${formatPaise(r.bill?.total_paise ?? 0)} on this day. Enter this parchi as one more bill only if it is a different sale.` }))) return
     const idx = Number(s.key.split('-')[1])
     const action = uuidFromHex(await sha256(new TextEncoder().encode(`${file.hash}|${s.page}|${idx}`).buffer as ArrayBuffer))
-    const b0 = buildPrefill(s, shop, action, day)
+    const b0 = buildPrefill(s, shop, action, day, unitInfo)
     if ('problem' in b0) { setMsg({ kind: 'warn', text: b0.problem }); return }
     const ex = expandPool(b0.prefill.lines, s.items.filter(hasRow).map((r) => r.item), new Map(availBase), pool)
     if ('problem' in ex) { setMsg({ kind: 'warn', text: ex.problem }); return }
@@ -647,6 +655,8 @@ export default function ScanPage() {
       {pages.filter((p) => p.state === 'done' && (p.note || p.unreadable.length)).map((p) => (
         <div key={p.n} className="alert alert-warn" role="status"><span>Page {p.n}: {[p.note, ...p.unreadable].filter(Boolean).join(' · ')}</span></div>))}
 
+      {live.length > 0 && !vehicle && <div className="alert alert-warn" role="status" data-testid="scan-no-vehicle">No vehicle is chosen, so the product lists show the godown's stock. Choose the vehicle at the top to pick only from what it carried.</div>}
+      {live.length > 0 && vehicle && !truckMode && <div className="alert alert-warn" role="status" data-testid="scan-no-truck">{tripQ.isLoading || tripD.isLoading ? `Loading ${vehicle}'s stock…` : `${vehicle} has no loading on ${dmy(day)}, so the lists show the godown's stock. Make the loading first, or check the day.`}</div>}
       {vehicle && route.length > 0 && live.length > 0 && (() => {
         // the truck's day, parchi by parchi: when it was near each shop, in the order of the parchis (a time earlier than the parchi before = out of order)
         let last = ''
@@ -712,7 +722,8 @@ export default function ScanPage() {
                 <td><input aria-label="Item" value={it.item} style={{ minWidth: 110 }} onChange={(e) => setItem(s.key, k, { item: e.target.value })} />
                   <select aria-label="Product" data-testid="scan-product" value={it.variantId ?? ''} style={{ marginTop: 4, minWidth: 140, maxWidth: 220 }} onChange={(e) => pickProduct(s, k, e.target.value)}>
                     <option value="">{it.variantId === undefined || it.variantId === null ? (truckMode ? `Pick from ${vehicle}…` : 'Pick the product…') : ''}</option>
-                    {optionsFor(s, k).map((o) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}{o.left !== null ? ` · ${o.left} left` : ''}</option>)}</select></td>
+                    {optionsFor(s, k).map((o) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}{o.left !== null ? ` · ${qtyText(o.left, unitsOfId(o.id), caseWords)} left` : ''}</option>)}</select>
+                  {piecesMode(it.qty, it.rate, it.variantId ? unitInfo(it.variantId) : null) && <div className="cell-sub" data-testid="scan-pieces">{it.qty} loose pieces at ₹{it.rate} each</div>}</td>
                 <td className="num"><NumBox label="Qty" value={it.qty} onCommit={(n) => setItem(s.key, k, { qty: n })} /></td>
                 <td className="num"><NumBox label="Rate" value={it.rate} onCommit={(n) => setItem(s.key, k, { rate: n })} /></td>
                 <td className="num"><NumBox label="Amount" wide value={it.amount} onCommit={(n) => setItem(s.key, k, { amount: n })} /></td>

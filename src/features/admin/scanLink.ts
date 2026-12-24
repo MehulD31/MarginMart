@@ -32,8 +32,17 @@ export const uuidFromHex = (hex: string) => {
 type ShopRow = SalePrefill['shop']
 type PrefillSlip = Pick<ScanSlip, 'items' | 'total' | 'paidAmount' | 'balance' | 'paid' | 'payment' | 'date'> & { items: (ScanSlip['items'][number] & { variantId?: string | null })[] }
 
-/** The bill form's starting values from a checked parchi, or the reason it cannot be filled yet. */
-export function buildPrefill(s: PrefillSlip, shop: ShopRow, action: string, day: string): { prefill: SalePrefill } | { problem: string } {
+/** What one product costs per case and how many pieces a case has (to tell "6 × 32" = 6 loose pieces from "6 × 768" = 6 cases). */
+export interface UnitInfo { casePrice: number; units: number }
+/** True when a line's rate is a per-piece rate and so its qty is loose pieces (owner, 24 Dec 2026: cans are written "6 × 32" = 6 pieces of a 24 case,
+ *  case price 775). The rate must be far under the case price and close to case price / pieces; whole pieces only. */
+export function piecesMode(qty: number | null, rate: number | null, u: UnitInfo | null | undefined) {
+  if (!u || u.units <= 1 || !qty || !rate || Math.abs(qty - Math.round(qty)) > 1e-9) return false
+  const per = u.casePrice / u.units
+  return rate < u.casePrice * 0.5 && Math.abs(rate - per) <= per * 0.15 + 0.5
+}
+/** The bill form's starting values from a checked parchi, or the reason it cannot be filled yet. `unit` tells a product's case price and pieces. */
+export function buildPrefill(s: PrefillSlip, shop: ShopRow, action: string, day: string, unit?: (variantId: string) => UnitInfo | null): { prefill: SalePrefill } | { problem: string } {
   const rows = s.items.filter((i) => (i.item ?? '').trim() || i.qty || i.rate || i.amount)
   if (!rows.length) return { problem: 'This parchi has no lines.' }
   const lines: SalePrefill['lines'] = []
@@ -43,6 +52,12 @@ export function buildPrefill(s: PrefillSlip, shop: ShopRow, action: string, day:
     if (!i.qty || i.qty <= 0) return { problem: `Line ${k + 1} has no quantity.` }
     const rate = i.rate ?? (i.amount !== null ? i.amount / i.qty : null)
     if (rate === null || !(rate > 0)) return { problem: `Line ${k + 1} has no rate.` }
+    const u = unit?.(i.variantId) ?? null
+    if (piecesMode(i.qty, rate, u)) {   // loose pieces: the bill line is a fraction of a case at the case rate
+      const q = Math.round((i.qty / u!.units) * 1e6) / 1e6, r = Math.round(rate * u!.units * 100) / 100
+      lines.push({ variant_id: i.variantId, qty: q, rate: String(r) }); sum += q * r
+      continue
+    }
     const r = Math.round(rate * 100) / 100
     lines.push({ variant_id: i.variantId, qty: i.qty, rate: String(r) }); sum += i.qty * r
   }

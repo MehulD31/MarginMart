@@ -42,6 +42,9 @@ export function checkRate(text, rate, catalog) {
   if (!c.length) return { ok: true, known: false }
   const prices = [...new Set(c.map((r) => Math.round(r.trade_paise / 100)))]
   if (prices.some((p) => rate >= p * (1 - BAND.below) - 0.5 && rate <= p * (1 + BAND.above) + 1)) return { ok: true, known: true }
+  // a per-piece rate is fine too (cans are written "6 x 32" = 6 pieces of a 24 case at 775): within 15% of case price / pieces, and far under the case price
+  const perPiece = c.filter((r) => r.units > 1).map((r) => r.trade_paise / 100 / r.units)
+  if (perPiece.some((p) => Math.abs(rate - p) <= p * 0.15 + 0.5)) return { ok: true, known: true }
   const near = prices.sort((a, b) => Math.abs(a - rate) - Math.abs(b - rate))[0]
   return { ok: false, known: true, suggest: near, others: prices.filter((p) => p !== near).sort((a, b) => a - b), label: c.find((r) => Math.round(r.trade_paise / 100) === near)?.label ?? '' }
 }

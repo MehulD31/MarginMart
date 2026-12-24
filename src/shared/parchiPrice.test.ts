@@ -66,3 +66,12 @@ describe('flags for a slip, and the manager confirming a line', () => {
     expect(priceFlags(slip, CAT, [2])).toEqual([])
   })
 })
+
+
+describe('per-piece rates', () => {
+  const CAT2 = [{ variant_id: 'can', label: 'Pepsi 300ml Can', trade_paise: 77500, units: 24 }]
+  it('a can written at its piece price is not queried; a wrong price still is', () => {
+    expect(checkRate('Can (M-P) pepsi', 32, CAT2).ok).toBe(true)
+    expect(checkRate('pepsi can', 400, CAT2).ok).toBe(false)
+  })
+})

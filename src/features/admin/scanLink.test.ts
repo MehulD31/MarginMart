@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { POOL_ID, aliasKey, autoVariant, billArgs, expandPool, flavourOf, isPoolText, poolMembers, buildPrefill, fromBill, learnItems, restAction, truckShort, uuidFromHex } from './scanLink'
+import { POOL_ID, piecesMode, aliasKey, autoVariant, billArgs, expandPool, flavourOf, isPoolText, poolMembers, buildPrefill, fromBill, learnItems, restAction, truckShort, uuidFromHex } from './scanLink'
 
 const cat = [
   { variant_id: 'v-tetra', label: 'Slice Tetra 125 ml', trade_paise: 31500 },
@@ -136,5 +136,23 @@ describe('400 ml as one pool', () => {
     const avail = new Map([['x', 3]])
     expect(expandPool([{ variant_id: 'x', qty: 2, rate: '100' }], ['x'], avail, members)).toEqual({ lines: [{ variant_id: 'x', qty: 2, rate: '100' }] })
     expect(avail.get('x')).toBe(1)
+  })
+})
+describe('loose pieces', () => {
+  const can = { casePrice: 775, units: 24 }
+  const unit = (id: string) => (id === 'can' ? can : id === 'aq' ? { casePrice: 140, units: 12 } : null)
+  const slip = (qty: number, rate: number, v: string) => ({ items: [{ item: 'Can (M-P)', qty, unit: null, rate, amount: qty * rate, doubt: false, variantId: v }], total: qty * rate, paidAmount: null, balance: null, paid: null, payment: null, date: '2026-12-22' }) as never
+  it('knows 6 x 32 on a can is 6 pieces, and 6 x 768 is 6 cases', () => {
+    expect(piecesMode(6, 32, can)).toBe(true); expect(piecesMode(6, 768, can)).toBe(false); expect(piecesMode(6, 775, can)).toBe(false)
+    expect(piecesMode(1, 530, { casePrice: 530, units: 30 })).toBe(false); expect(piecesMode(1.5, 32, can)).toBe(false); expect(piecesMode(6, 32, null)).toBe(false)
+  })
+  it('the bill line is a fraction of a case at the case rate, and the total still adds up', () => {
+    const r = buildPrefill(slip(6, 32, 'can'), shop, 'a', 'd', unit)
+    expect('prefill' in r && r.prefill).toMatchObject({ lines: [{ variant_id: 'can', qty: 0.25, rate: '768' }] })
+    expect('prefill' in r && r.prefill.discount).toBeUndefined()
+  })
+  it('without unit info nothing changes', () => {
+    const r = buildPrefill(slip(6, 32, 'can'), shop, 'a', 'd')
+    expect('prefill' in r && r.prefill).toMatchObject({ lines: [{ qty: 6, rate: '32' }] })
   })
 })
