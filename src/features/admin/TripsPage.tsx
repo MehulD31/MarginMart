@@ -366,8 +366,12 @@ function LoadStep({ d, onDone }: { d: TripDetail; onDone: (m: Msg) => void }) {
     // Ordered and already-loaded items first, then what is in the godown. Uses saved data, so rows never jump while tapping.
     .sort((a, b) => Number(b.ordered > 0 || b.loaded > 0) - Number(a.ordered > 0 || a.loaded > 0) || Number(cap(b) > 0) - Number(cap(a) > 0))
   const shortForOrders = d.items.filter((i) => i.ordered > (qty[i.variant_id] ?? 0))
-
+  // Items typed above what the godown has right now (a saved draft from before, or stock that moved since): named, never a bare "godown does not have that much".
+  const over = d.items.filter((i) => (qty[i.variant_id] ?? 0) > cap(i) + 1e-6)
+  const overText = (list: typeof over) => list.map((i) => `${i.label}: you want ${qtyText(qty[i.variant_id] ?? 0, i.units ?? 1, words)}, the godown has ${qtyText(cap(i), i.units ?? 1, words)}`).join(' · ')
+  const lowerOver = () => setQty((s) => ({ ...s, ...Object.fromEntries(over.map((i) => [i.variant_id, round6(Math.max(Math.min(cap(i), s[i.variant_id] ?? 0), soldMin(i)))])) }))
   const save = async () => {
+    if (over.length) { setMsg({ kind: 'error', text: `The godown does not have enough of: ${overText(over)}.` }); return }
     if (shortForOrders.length && !(await confirm({ title: t('trip.load.shortTitle'), body: t('trip.load.shortBody', { n: shortForOrders.length }), confirm: t('trip.load.loadAnyway') }))) return
     setBusy(true); setMsg(null)
     try {
@@ -382,7 +386,11 @@ function LoadStep({ d, onDone }: { d: TripDetail; onDone: (m: Msg) => void }) {
         p_carry: carryItems.length ? carryItems.map((i) => ({ variant_id: i.variant_id, qty: onTruck(i) })) : null }))
       refreshTrips(qc); qtyDraft.clear(); driverDraft.clear()
       onDone({ kind: 'success', text: t('trip.load.done', { v: d.plan.vehicle, n: casesNum(total) }) })
-    } catch (e) { setMsg({ kind: 'error', text: errorMessage(t, e) }) } finally { setBusy(false) }
+    } catch (e) {
+      // the server counted the godown differently from this screen (stock moved while it was open): reload the numbers and say so
+      if (e instanceof Error && /NOT_ENOUGH_STOCK/.test(e.message)) refreshTrips(qc)
+      setMsg({ kind: 'error', text: errorMessage(t, e) + (over.length ? ` ${overText(over)}.` : ' The godown stock changed while this screen was open: the numbers are reloaded, check the rows marked in red.') })
+    } finally { setBusy(false) }
   }
 
   if ((started && !topUp) || (isLoaded && !editing)) {
@@ -476,6 +484,7 @@ function LoadStep({ d, onDone }: { d: TripDetail; onDone: (m: Msg) => void }) {
                   <div className="cell-title">{i.label}</div>
                   <div className="cell-sub num">{onTruck(i) > 0 ? t('trip.carry.rowSub', { t: onTruck(i), g: qtyText(i.godown, u, words) }) : t('trip.load.godown', { n: qtyText(max, u, words) })}{i.ordered > 0 && <> · <span className={i.ordered > n ? 'text-warn' : 'text-ok'}>{t('trip.load.ordered', { n: i.ordered })}</span></>}{soldMin(i) > 0 && <> · {t('trip.load.soldMin', { n: soldMin(i) })}</>}</div>
                 </div>
+                {n > max + 1e-6 && <div className="cell-sub text-danger" data-testid="load-over">Over: {qtyText(n, u, words)} typed, the godown has {qtyText(max, u, words)}</div>}
                 {max === 0 && n === 0 ? <span className="badge">{t('trip.load.noStock')}</span>
                   : <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                     <Stepper value={sp.c} max={whole} label={i.label} onChange={(v) => setN(joinQty(clamp(v, whole), sp.p, u))} />
@@ -490,6 +499,10 @@ function LoadStep({ d, onDone }: { d: TripDetail; onDone: (m: Msg) => void }) {
           {!rows.length && <li className="muted">{t('common.noMatches')}</li>}
         </ul>
       </div>
+      {over.length > 0 && (
+        <div className="card stack" role="alert" data-testid="load-over-box"><strong className="text-danger">{over.length} {over.length === 1 ? 'item is' : 'items are'} more than the godown has:</strong>
+          <ul className="plain-list cell-sub">{over.map((i) => <li key={i.variant_id}>{i.label}: you want {qtyText(qty[i.variant_id] ?? 0, i.units ?? 1, words)}, the godown has {qtyText(cap(i), i.units ?? 1, words)}</li>)}</ul>
+          <button type="button" className="btn-sm" style={{ alignSelf: 'flex-start' }} onClick={lowerOver} data-testid="load-lower">Lower them to the godown's stock</button></div>)}
       <Alert msg={msg} />
       <div className="trip-bar" data-testid="load-bar">
         <div className="grow">
