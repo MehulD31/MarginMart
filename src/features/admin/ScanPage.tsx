@@ -475,15 +475,26 @@ export default function ScanPage() {
   /** The fixed bill id of a parchi: the same file, page and place always give the same id, so the database refuses a second bill. */
   const actionOf = async (s: Slip) => uuidFromHex(await sha256(new TextEncoder().encode(`${file!.hash}|${s.page}|${Number(s.key.split('-')[1])}`).buffer as ArrayBuffer))
 
-  async function save() {
-    if (!file || toFix || needCheck) return
+  /** makeBills false = only keep the scan (the new parchis stay unentered, for later); closeTrip also closes the vehicle's trip with those parchis left. */
+  async function save(makeBills = true, closeTrip = false) {
+    if (!file) return
+    if (makeBills && (toFix || needCheck)) return
+    const unentered = live.filter((_, i) => isNew(i)).length   // parchis with no bill in the app
     const inApp = live.map((s, i) => (cross.rows[i]?.status === 'match' || cross.rows[i]?.status === 'amount') && !s.entered && !s.made ? fullBills.get(cross.rows[i].bill?.id ?? '') : undefined)
     const nCorrect = live.filter((_, i) => inApp[i] && cross.rows[i].status === 'amount').length
     const nMatch = inApp.filter(Boolean).length - nCorrect
-    if (!(await confirm({ title: `Save this scan${vehicle ? ` of ${vehicle}` : ''} (${live.length} parchi)?`, confirm: toMake.length ? `Save and make ${toMake.length} bills` : 'Save',
-      body: [`${dmy(day)}.`, nMatch && `${nMatch} already in the app.`, nCorrect && `${nCorrect} have another amount in the app: the scan takes the app bill (it is right).`,
+    const openOrders = (tripD.data?.orders ?? []).filter((o) => o.status === 'locked').length
+    const leftCases = Math.round((tripD.data?.items ?? []).reduce((a, x) => a + Math.max(0, x.left), 0) * 100) / 100
+    if (!(await confirm({ title: closeTrip ? `Save the scan and close ${vehicle}'s trip?` : makeBills ? `Save this scan${vehicle ? ` of ${vehicle}` : ''} (${live.length} parchi)?` : `Save the scan only (${live.length} parchi)?`,
+      confirm: closeTrip ? 'Save scan and close the trip' : makeBills ? (toMake.length ? `Save and make ${toMake.length} bills` : 'Save') : 'Save scan only', danger: closeTrip,
+      body: makeBills ? [`${dmy(day)}.`, nMatch && `${nMatch} already in the app.`, nCorrect && `${nCorrect} have another amount in the app: the scan takes the app bill (it is right).`,
         toMake.length && `${toMake.length} new bills will be made, ${formatPaise(Math.round(makeTotal * 100))}, ${trip ? `on ${vehicle}'s loading (stock comes off that truck)` : 'as counter bills'}. Stock, khata and money change for them.`,
-        cross.extra.length && `${cross.extra.length} app bills have no parchi.`].filter(Boolean).join(' ') }))) return
+        cross.extra.length && `${cross.extra.length} app bills have no parchi.`].filter(Boolean).join(' ')
+        : [`${dmy(day)}. No bill is made: the scan and its page photos are only stored.`, nMatch && `${nMatch} already in the app.`, nCorrect && `${nCorrect} have another amount in the app: the scan takes the app bill.`,
+          unentered && `${unentered} parchis are not in the app and stay unentered.`,
+          closeTrip && `${vehicle}'s trip is then closed with ${leftCases} cases sold but without a parchi. The cash of the unentered parchis is not in the trip's cash handover.`,
+          closeTrip && openOrders > 0 && `${openOrders} locked orders of this trip are cancelled by closing.`,
+          closeTrip && 'To enter those parchis later, reopen the trip on the Loading page first.'].filter(Boolean).join(' ') }))) return
     setSaving(true); setMsg(null)
     let work = live
     try {
@@ -505,7 +516,7 @@ export default function ScanPage() {
       // 3. the new bills, one by one, each with its fixed id (a second Save, or one after a failure, never makes a bill twice)
       for (let i = 0; i < work.length; i++) {
         const plan = plans[i]
-        if (!plan || !('prefill' in plan)) continue
+        if (!makeBills || !plan || !('prefill' in plan)) continue   // "save the scan only": no bill is made
         const s = work[i]
         setBusy(`Making bill ${toMake.findIndex((p) => p === plan) + 1} of ${toMake.length}…`)
         const action = await actionOf(s)
@@ -546,11 +557,19 @@ export default function ScanPage() {
           bill_total_paise: r.bill?.total_paise ?? null, ...(() => { const p = paySplit(s); return { pay_mode: p.mode, cash_paise: paise(p.cash), online_paise: paise(p.online), credit_paise: paise(p.credit), cheque_paise: paise(p.cheque) } })(), edited: s.edited, reviewed: s.reviewed || conf(s) === 'ok', flags: flagsOf(s) } }) }))
       if (res.repeat) setMsg({ kind: 'warn', text: 'This file was already saved. Nothing changed.' })
       else {
-        if (tripNote) await supabase.rpc('scan_note', { p_id: res.id, p_note: tripNote })   // one line for the Telegram summary; best effort
+        // optional: close the trip with these parchis left (the Close step's own rule: Came back counted first, a reason when cases are short)
+        let closeErr: string | null = null, closeNote = ''
+        if (closeTrip && trip) {
+          const c = await supabase.rpc('trip_close', { p_plan: trip.id, p_reason: `Parchis not entered: scan of ${dmy(day)} kept, ${unentered} parchis left to enter` })
+          if (c.error) closeErr = errorMessage(t, c.error); else closeNote = `${vehicle}: trip band hua, ${unentered} parchi baki (scan mein rakhe)`
+          for (const k of ['trip-detail', 'trip-board', 'trip-history']) void qc.invalidateQueries({ queryKey: [k] })
+        }
+        const note = [tripNote, closeNote].filter(Boolean).join(' · ')
+        if (note) await supabase.rpc('scan_note', { p_id: res.id, p_note: note })   // one line for the Telegram summary; best effort
         const { data } = await supabase.auth.getSession()
         const n = await fetch('/api/scan-parchi', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session?.access_token ?? ''}` }, body: JSON.stringify({ notify: res.id }) })
           .then((r) => r.json()).catch(() => null)
-        setMsg({ kind: 'success', text: `Saved.${tripNote ? ' ' + tripNote + '.' : ''} ${n?.sent ? 'Summary sent to the Telegram group.' : 'Telegram summary could not be sent.'}` })
+        setMsg(closeErr ? { kind: 'warn', text: `The scan is saved, but the trip could not be closed: ${closeErr}` } : { kind: 'success', text: `Saved.${note ? ' ' + note + '.' : ''} ${n?.sent ? 'Summary sent to the Telegram group.' : 'Telegram summary could not be sent.'}` })
         setSlips([]); setPages([]); setFile(null); void clearScanDraft()
         void qc.invalidateQueries({ queryKey: ['scan-history'] })
       }
@@ -668,6 +687,17 @@ export default function ScanPage() {
             <span>Baki <b data-testid="scan-credit">₹{pay.credit.toLocaleString('en-IN')}</b> <span className="cell-sub">({pay.bills.credit})</span></span>
             <span>All <b>₹{total.toLocaleString('en-IN')}</b></span>
           </div>}
+          {live.length > 0 && (() => {
+            // owner, 24 Dec 2026: "an option not to enter the parchis, and close the trip, only the parchis left": the scan is kept, no bill is made
+            const canClose = !!trip && !!tripD.data && !!tripD.data.plan.unloaded_at && (tripD.data.plan.status === 'out' || tripD.data.plan.status === 'loaded')
+            const why = !trip ? '' : !tripD.data ? `Loading ${vehicle}'s trip…` : tripD.data.plan.status === 'closed' ? `${vehicle}'s trip is already closed` : !tripD.data.plan.unloaded_at ? `Count ${vehicle}'s Came back first (Loading page)` : ''
+            return (
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap', flexBasis: '100%', alignItems: 'center' }}>
+                <button type="button" className="btn-sm" disabled={!!busy || saving || !file} onClick={() => void save(false, false)} data-testid="scan-save-only">Don't enter the parchis: save the scan only</button>
+                {trip && <button type="button" className="btn-sm danger" disabled={!!busy || saving || !file || !canClose} onClick={() => void save(false, true)} data-testid="scan-save-close" title={why}>Save scan only and close the trip</button>}
+                {trip && why && <span className="cell-sub" data-testid="scan-close-why">{why}</span>}
+              </div>)
+          })()}
         </div>)}
 
 
