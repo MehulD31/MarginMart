@@ -7,6 +7,7 @@ import { must } from '../../shared/api/db'
 import { errorMessage } from '../../shared/ui/errors'
 import { Alert, Sheet, type Msg } from '../../shared/ui/kit'
 import { validateGstin } from '../../shared/gst/gstin.js'
+import type { GstinDetails } from '../../shared/gst/gstinLookup.js'
 import type { GstBill } from './gstBill'
 import { GST_KEYS, gstWhatsAppLink, printBill, useGstSeller } from './gstBillData'
 
@@ -29,6 +30,25 @@ export function GstBillButton({ saleId, shopId, bill }: { saleId: string; shopId
   </>
 }
 
+type LookupAnswer = { status: 'ok'; source: 'cache' | 'live' | 'stale'; fetchedAt: string; details: GstinDetails } | { status: 'nokey' | 'notfound' | 'nocredits' | 'badkey' | 'busy' | 'invalid' | 'error'; error?: string }
+
+/** The buyer's real details from the GST number (owner, 25 Dec 2026): the server looks the GSTIN up (api/gstin-lookup.js) and keeps the answer for 30 days. */
+async function lookupGstin(gstin: string, refresh: boolean): Promise<LookupAnswer> {
+  const { data } = await supabase.auth.getSession()
+  const r = await fetch('/api/gstin-lookup', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session?.access_token ?? ''}` },
+    body: JSON.stringify({ gstin, refresh }), signal: AbortSignal.timeout(25_000) }).catch(() => null)
+  const j = (await r?.json().catch(() => null)) as LookupAnswer | null
+  return j && typeof j === 'object' && 'status' in j ? j : { status: 'busy' }
+}
+const LOOKUP_NOTE: Record<string, string> = {
+  nokey: 'The buyer\'s details are not fetched yet: the GST lookup service is not connected. Type the name and address by hand.',
+  notfound: 'This GST number is not in the GST database. Check the number.',
+  nocredits: 'The GST lookup service has no credits left. Type the name and address by hand.',
+  badkey: 'The GST lookup key is not accepted. Type the name and address by hand.',
+  busy: 'Could not reach the GST network just now. Try "Fetch again", or type the details.',
+  invalid: 'This GST number is not valid.', error: 'Could not fetch the details. Type them by hand.',
+}
+
 function MakeForm({ saleId, shopId, onDone }: { saleId: string; shopId: string; onDone: () => void }) {
   const { t } = useTranslation()
   const qc = useQueryClient()
@@ -45,13 +65,20 @@ function MakeForm({ saleId, shopId, onDone }: { saleId: string; shopId: string; 
     return veh?.reg_no ?? ''
   } })
   const [edit, setEdit] = useState<{ gstin?: string; name?: string; address?: string; vehicle?: string }>({})
+  const [tick, setTick] = useState(0)   // "Fetch again" asks the GST network afresh
+  const [force, setForce] = useState(false)   // a cancelled / suspended registration: the bill is made only when ticked
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<Msg>(null)
   const [missing, setMissing] = useState<string[]>([])
   const s = shop.data
   const gstin = (edit.gstin ?? s?.gstin ?? '').toUpperCase().replace(/\s/g, '')
-  const name = edit.name ?? s?.name ?? ''
-  const address = edit.address ?? [s?.address, s?.locality].filter(Boolean).join(', ')
+  const check0 = gstin ? validateGstin(gstin) : null
+  const lookup = useQuery({ queryKey: ['gstin-lookup', gstin, tick], enabled: !!check0?.valid, staleTime: 5 * 60_000, retry: false, queryFn: () => lookupGstin(gstin, tick > 0) })
+  const det = lookup.data?.status === 'ok' ? lookup.data.details : null
+  // what the GST network says wins over the shop's everyday name in the app (it is the registered buyer); anything typed wins over both
+  const name = edit.name ?? det?.name ?? s?.name ?? ''
+  const address = edit.address ?? (det?.address || [s?.address, s?.locality].filter(Boolean).join(', '))
+  const notActive = !!det && !det.active
   const vehicle = (edit.vehicle ?? truck.data ?? '').toUpperCase()
   // GSTIN is required (owner, 14 Dec 2026: a bill went out as "Unregistered" because the box was skipped)
   const check = gstin ? validateGstin(gstin) : null
@@ -78,6 +105,27 @@ function MakeForm({ saleId, shopId, onDone }: { saleId: string; shopId: string; 
       {!gstin && <p className="cell-sub" style={{ margin: 0 }}>{t('gst.gstinNeed')}</p>}
       {check && !ok && <p className="cell-sub text-warn" style={{ margin: 0 }}>{t('gst.gstinBad')}</p>}
       {ok && <span className="badge badge-green" style={{ alignSelf: 'flex-start' }}>{t('gst.gstinOk', { state: check!.stateName ?? check!.stateCode ?? '' })}</span>}
+      {ok && (
+        <div className="card stack" style={{ gap: 6, padding: 12 }} data-testid="gst-lookup" role="status">
+          {lookup.isLoading ? <span className="cell-sub">Fetching the buyer's details from the GST network…</span>
+            : det ? <>
+              <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <b data-testid="gst-legal">{det.legalName || det.tradeName}</b>
+                <span className={`badge ${det.active ? 'badge-green' : 'badge-red'}`} data-testid="gst-status">{det.status || 'Status unknown'}</span>
+              </div>
+              {det.tradeName && det.tradeName !== det.legalName && <span className="cell-sub">Trade name: {det.tradeName}
+                {name !== det.tradeName && <button type="button" className="btn-sm" style={{ marginLeft: 8 }} onClick={() => setEdit({ ...edit, name: det.tradeName })} data-testid="gst-use-trade">Use the trade name</button>}</span>}
+              {det.address && <span className="cell-sub">{det.address}</span>}
+              <span className="cell-sub">{[det.taxpayerType, det.registeredOn && `registered ${det.registeredOn}`, det.cancelledOn && `cancelled ${det.cancelledOn}`, det.blocked && 'BLOCKED'].filter(Boolean).join(' · ')}
+                {lookup.data?.status === 'ok' && ` · ${lookup.data.source === 'live' ? 'just fetched' : lookup.data.source === 'stale' ? 'saved earlier (could not refresh)' : 'saved earlier'}`}
+                <button type="button" className="btn-sm" style={{ marginLeft: 8 }} disabled={lookup.isFetching} onClick={() => setTick((n) => n + 1)} data-testid="gst-refetch">Fetch again</button></span>
+              {notActive && <>
+                <p className="alert alert-error" style={{ margin: 0 }} role="alert" data-testid="gst-inactive">This registration is {det.status || 'not active'}{det.cancelledOn ? ` (since ${det.cancelledOn})` : ''}. A GST bill to it can be refused later.</p>
+                <label className="chip"><input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} data-testid="gst-force" />Make the bill anyway</label></>}
+            </>
+            : <span className="cell-sub" data-testid="gst-lookup-note">{LOOKUP_NOTE[lookup.data?.status ?? 'busy']}
+              {lookup.data && (lookup.data.status === 'busy' || lookup.data.status === 'error') && <button type="button" className="btn-sm" style={{ marginLeft: 8 }} onClick={() => setTick((n) => n + 1)}>Fetch again</button>}</span>}
+        </div>)}
       <label className="field"><span>{t('gst.name')}</span><input value={name} maxLength={120} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
       <label className="field"><span>{t('gst.address')}</span><textarea rows={2} value={address} maxLength={300} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></label>
       <label className="field"><span>{t('gst.vehicle')}</span><input value={vehicle} maxLength={20} data-testid="gst-vehicle" placeholder="CG07DJ1091" onChange={(e) => setEdit({ ...edit, vehicle: e.target.value })} />
@@ -86,7 +134,7 @@ function MakeForm({ saleId, shopId, onDone }: { saleId: string; shopId: string; 
       <Alert msg={msg} />
       <div className="sheet-foot">
         <button type="button" onClick={onDone}>{t('common.cancel')}</button>
-        <button type="button" className="primary" disabled={busy || !ok || !name.trim()} onClick={() => void make()} data-testid="gst-make-confirm">
+        <button type="button" className="primary" disabled={busy || !ok || !name.trim() || (notActive && !force)} onClick={() => void make()} data-testid="gst-make-confirm">
           <FileText size={18} aria-hidden="true" />{busy ? t('common.loading') : t('gst.makeConfirm')}</button>
       </div>
     </div>)
