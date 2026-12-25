@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Check, FileUp, Landmark, RotateCcw, Undo2, X } from 'lucide-react'
 import { supabase } from '../../shared/api/supabase'
-import { must } from '../../shared/api/db'
+import { must, mustAll } from '../../shared/api/db'
 import { formatPaise } from '../../shared/money'
 import { errorMessage } from '../../shared/ui/errors'
 import { useConfirm } from '../../shared/ui/confirm'
@@ -79,7 +79,7 @@ export default function BankPage() {
   const lines = useQuery({ queryKey: ['bank-lines'], queryFn: () => must<Line[]>(supabase.from('bank_line').select('*').order('txn_date', { ascending: false }).range(0, 4999)) })
   const stmts = useQuery({ queryKey: ['bank-statements'], queryFn: () => must<Statement[]>(supabase.from('bank_statement').select('*').order('created_at', { ascending: false }).limit(30)) })
   const shops = useQuery({ queryKey: ['bank-shops'], queryFn: async () => ({
-    shops: await must<ShopRow[]>(supabase.from('shop').select('id, name, owner_name, locality, code').order('name')),
+    shops: await mustAll<ShopRow>((a, b) => supabase.from('shop').select('id, name, owner_name, locality, code').order('name').order('id').range(a, b)),
     due: await must<{ shop_id: string; balance_paise: number }[]>(supabase.from('v_shop_balance').select('shop_id, balance_paise')) }) })
 
   const bills = useQuery({ queryKey: ['bank-bills'], queryFn: () => must<BillLite[]>(supabase.from('cash_sale').select('id, number, shop_id, total_paise, cash_in_paise, payment_mode, created_at')

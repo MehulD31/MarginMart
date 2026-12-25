@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Check, FileUp, Link2, Plus, ScanLine, Store, Trash2, X, ZoomIn } from 'lucide-react'
 import { supabase } from '../../shared/api/supabase'
-import { must } from '../../shared/api/db'
+import { must, mustAll } from '../../shared/api/db'
 import { formatPaise } from '../../shared/money'
 import { errorMessage } from '../../shared/ui/errors'
 import { DateField } from '../../shared/ui/DateField'
@@ -22,6 +22,7 @@ import { clearScanDraft, loadScanDraft, saveScanDraft } from './scanDraft'
 import { NewShopForm } from './NewShopForm'
 import { filesToPages, sha256 } from './scanFile'
 import { qtyText } from '../../shared/cases'
+import { shopRank } from '../../shared/shopSearch.js'
 import { todayIST } from './opsData'
 import type { CounterBill } from './CounterSaleForm'
 
@@ -88,11 +89,11 @@ function ShopPick({ shops, labels, valueId, text, paper, onPick, onText, stops }
   const terms = (q ?? '').toLowerCase().split(/\s+/).filter(Boolean)
   const rank = (id: string) => { const v = stops?.get(id); return v ? (v.near ? 0 : 1) : 2 }
   const hits = shops
-    .map((s) => ({ s, hay: `${s.name} ${s.owner_name ?? ''} ${s.locality ?? ''} ${s.phone ?? ''} ${s.code ?? ''}`.toLowerCase(), n: nameScore(paper || text, s.name), r: rank(s.id) }))
-    .filter((x) => terms.every((t) => x.hay.includes(t)))
+    .map((s) => ({ s, hay: `${s.name} ${s.owner_name ?? ''} ${s.locality ?? ''} ${s.phone ?? ''} ${s.code ?? ''}`.toLowerCase(), n: nameScore(paper || text, s.name), r: rank(s.id), fz: terms.every((t) => `${s.name} ${s.owner_name ?? ''} ${s.locality ?? ''} ${s.phone ?? ''} ${s.code ?? ''}`.toLowerCase().includes(t)) ? 0 : 1 }))
+    .filter((x) => x.fz === 0 || shopRank(x.s, q ?? '') >= 0)   // exact matches, and spelling variants (welfare = Walfare) after them
     .sort((a, b) => {
       const inName = (x: ShopRow) => (terms.length ? Number(x.name.toLowerCase().startsWith(terms[0])) * 2 + Number(terms.every((t) => x.name.toLowerCase().includes(t))) : 0)
-      return a.r - b.r || inName(b.s) - inName(a.s) || b.n - a.n || a.s.name.localeCompare(b.s.name)   // shop name before owner / area matches
+      return a.fz - b.fz || a.r - b.r || inName(b.s) - inName(a.s) || b.n - a.n || a.s.name.localeCompare(b.s.name)   // shop name before owner / area matches
     })
     .slice(0, 12)
   const pick = (id: string) => { onPick(id); setQ(null); setOpen(false) }
@@ -177,7 +178,7 @@ export default function ScanPage() {
     return () => window.clearTimeout(id)
   }, [draftReady, day, vehicle, file, pages, slips])
 
-  const shopsQ = useQuery({ queryKey: ['scan-shops'], queryFn: () => must<ShopRow[]>(supabase.from('shop').select('id, name, owner_name, locality, code, phone, lat, lng').eq('active', true).order('name').limit(5000)) })
+  const shopsQ = useQuery({ queryKey: ['scan-shops'], queryFn: () => mustAll<ShopRow>((a, b) => supabase.from('shop').select('id, name, owner_name, locality, code, phone, lat, lng').eq('active', true).order('name').order('id').range(a, b)) })
   const shops = useMemo(() => shopsQ.data ?? [], [shopsQ.data])
   const vehiclesQ = useQuery({ queryKey: ['scan-vehicles'], queryFn: () => must<{ id: string; name: string }[]>(supabase.from('vehicle').select('id, name').eq('active', true).order('name')) })
   /** The chosen vehicle's loading (trip) on the parchis' day: bills entered from this scan go on that trip, so stock comes off that truck. */

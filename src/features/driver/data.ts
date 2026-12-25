@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../../shared/api/supabase'
-import { must, type Pack, type PriceListItem, type Variant } from '../../shared/api/db'
+import { must, mustAll, type Pack, type PriceListItem, type Variant } from '../../shared/api/db'
 import { useAuth } from '../../shared/api/auth'
 import { listQueue, loadSnapshot, onQueueChange, saveSnapshot, syncQueue, type QueuedAction } from './offline'
 
@@ -51,7 +51,7 @@ async function fetchSnapshot(): Promise<Snapshot> {
   const plans = await must<DPlan[]>(supabase.from('route_day_plan').select('id, route_id, date, status, route(name), vehicle(name)').in('status', ['loaded', 'out']).gte('date', yesterdayIST()).lte('date', tomorrowIST()).order('date').limit(1))
   const plan = plans[0] ?? null
   const [shops, packs, variants, prices] = await Promise.all([
-    must<DShop[]>(supabase.from('shop').select('id, name, owner_name, phone, address, locality, lat, lng, stop_seq, route_id, route(name, default_vehicle_id)').eq('active', true).order('stop_seq')),
+    mustAll<DShop>((a, b) => supabase.from('shop').select('id, name, owner_name, phone, address, locality, lat, lng, stop_seq, route_id, route(name, default_vehicle_id)').eq('active', true).order('stop_seq').order('id').range(a, b)),
     must<Pack[]>(supabase.from('pack').select('*')),
     must<Variant[]>(supabase.from('variant').select('*')),
     must<PriceListItem[]>(supabase.from('price_list_item').select('*, price_list!inner(status)').eq('price_list.status', 'active')),

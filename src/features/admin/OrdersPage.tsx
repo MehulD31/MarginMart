@@ -1,10 +1,11 @@
 import { useState } from 'react'
+import { searchShops } from '../../shared/shopSearch.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { ArrowRightLeft, ClipboardList, Phone, Plus, Truck } from 'lucide-react'
 import { supabase } from '../../shared/api/supabase'
-import { must, useVehicles, type Shop } from '../../shared/api/db'
+import { must, mustAll, useVehicles, type Shop } from '../../shared/api/db'
 import { formatPaise } from '../../shared/money'
 import { useAuth } from '../../shared/api/auth'
 import { errorMessage } from '../../shared/ui/errors'
@@ -172,7 +173,7 @@ export function AddOrder({ initialDate, initialVehicle, initialShopId, onReady }
   const [busy, setBusy] = useState(false)
   const shops = useQuery({
     queryKey: ['shop', 'active-all'],
-    queryFn: () => must<ShopWithRoute[]>(supabase.from('shop').select('*, route(name)').eq('active', true).order('name')),
+    queryFn: () => mustAll<ShopWithRoute>((a, b) => supabase.from('shop').select('*, route(name)').eq('active', true).order('name').order('id').range(a, b)),
   })
   // pick the shop from the URL once, when the shop list arrives ("Change shop" afterwards is not undone)
   const [usedInitial, setUsedInitial] = useState(false)
@@ -218,7 +219,7 @@ export function AddOrder({ initialDate, initialVehicle, initialShopId, onReady }
     finally { setBusy(false) }
   }
 
-  const list = (shops.data ?? []).filter((s) => !q || `${s.name} ${s.owner_name ?? ''} ${s.phone ?? ''}`.toLowerCase().includes(q.toLowerCase()))
+  const list = searchShops(shops.data ?? [], q, { keepOrder: true })
   return (
     <div className="stack">
       <label className="field"><span>{t('orders.deliveryDay')}</span>

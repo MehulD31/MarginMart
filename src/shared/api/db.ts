@@ -41,6 +41,7 @@ export async function must<T>(p: PromiseLike<{ data: unknown; error: unknown }>)
   return data as T
 }
 
+export { mustAll } from './paged'
 export const useRoutes = () => useQuery({
   queryKey: ['route'],
   queryFn: () => must<Route[]>(supabase.from('route').select('*').order('name')),

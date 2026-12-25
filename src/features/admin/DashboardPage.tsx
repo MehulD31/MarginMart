@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { searchShops } from '../../shared/shopSearch.js'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
@@ -290,7 +291,7 @@ function CallShops({ shops }: { shops: Shop[] }) {
   const { t } = useTranslation()
   const [q, setQ] = useState('')
   const ql = q.trim().toLowerCase()
-  const list = ql ? shops.filter((x) => `${x.name} ${x.owner_name ?? ''} ${x.phone ?? ''} ${x.locality ?? ''}`.toLowerCase().includes(ql)) : shops
+  const list = ql ? searchShops(shops, ql, { keepOrder: true }) : shops
   const pg = usePaged(list, 20)
   return (
     <div className="stack" data-testid="call-shops">

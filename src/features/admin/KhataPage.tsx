@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { BookOpen, IndianRupee, Phone, Wallet } from 'lucide-react'
 import { supabase } from '../../shared/api/supabase'
-import { must, useRoutes, type Shop } from '../../shared/api/db'
+import { must, mustAll, useRoutes, type Shop } from '../../shared/api/db'
 import { useAuth } from '../../shared/api/auth'
 import { formatPaise, rupeesToPaise } from '../../shared/money'
 import { useCreditStatus, useLedger, type LedgerEntry } from '../../shared/ledger'
@@ -25,8 +25,8 @@ const useKhata = () => useQuery({
   queryKey: ['khata-list'],
   queryFn: async (): Promise<Row[]> => {
     const [shops, bal] = await Promise.all([
-      must<Shop[]>(supabase.from('shop').select('*').order('name')),
-      must<{ shop_id: string; balance_paise: number; overdue_paise: number; last_payment_at: string | null }[]>(supabase.from('v_shop_balance').select('*')),
+      mustAll<Shop>((a, b) => supabase.from('shop').select('*').order('name').order('id').range(a, b)),
+      mustAll<{ shop_id: string; balance_paise: number; overdue_paise: number; last_payment_at: string | null }>((a, b) => supabase.from('v_shop_balance').select('*').order('shop_id').range(a, b)),
     ])
     const b = new Map(bal.map((x) => [x.shop_id, x]))
     return shops.map((s) => ({ shop: s, balance: b.get(s.id)?.balance_paise ?? 0, overdue: b.get(s.id)?.overdue_paise ?? 0, lastPay: b.get(s.id)?.last_payment_at ?? null }))

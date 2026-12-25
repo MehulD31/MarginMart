@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { searchShops } from '../../shared/shopSearch.js'
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Banknote, CircleCheck, CloudOff, Lock, LogOut, MapPin, MessageCircle, Navigation, Package, Phone, RefreshCw, Search, Smartphone, Truck, Wallet } from 'lucide-react'
@@ -99,7 +100,7 @@ function StopList({ day }: { day: Day }) {
   // His whole area: every shop on a route this vehicle covers (3 rounds x 50), plus anyone with an order or bill.
   const onTrip = sorted.filter((s) => s.order || s.invoice || s.queued || s.shop.route_id === snap.plan?.route_id
     || (!!vehicleId && s.shop.route?.default_vehicle_id === vehicleId))
-  const found = needle ? sorted.filter((s) => `${s.shop.name} ${s.shop.owner_name ?? ''} ${s.shop.phone ?? ''}`.toLowerCase().includes(needle)) : onTrip
+  const found = needle ? searchShops(sorted, needle, { get: (s) => s.shop, keepOrder: true }) : onTrip
   const pg = usePaged(found)
 
   if (!snap.plan) {

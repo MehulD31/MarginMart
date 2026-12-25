@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Plus, Save, Store, Trash2, X } from 'lucide-react'
 import { supabase } from '../../shared/api/supabase'
-import { must } from '../../shared/api/db'
+import { must, mustAll } from '../../shared/api/db'
 import { useAuth } from '../../shared/api/auth'
 import { formatPaise } from '../../shared/money'
 import { errorMessage } from '../../shared/ui/errors'
@@ -22,6 +22,7 @@ import { useTripDetail } from './trips'
 import { CHEQUE_KEYS, chequeProblem, emptyCheque, type ChequeDraft, type PayMode } from './cheque'
 import { ChequeFields } from './ChequeFields'
 import { restAction } from './scanLink'
+import { searchShops } from '../../shared/shopSearch.js'
 
 export interface CounterLine { variant_id: string; item: string; qty: number; price_paise: number }
 export interface CounterBill {
@@ -40,7 +41,7 @@ const useCounterCatalog = () => useQuery({
 })
 const useShopPicker = () => useQuery({
   queryKey: ['shop', 'picker'],
-  queryFn: () => must<ShopRow[]>(supabase.from('shop').select('id, name, phone, locality, owner_name').eq('active', true).order('name').limit(5000)),
+  queryFn: () => mustAll<ShopRow>((a, b) => supabase.from('shop').select('id, name, phone, locality, owner_name').eq('active', true).order('name').order('id').range(a, b)),
 })
 const MIN_RATE = 20
 // Bill day (IST). The database refuses future days and days more than a year back; a truck bill keeps its trip's day.
@@ -100,16 +101,8 @@ export function CounterSaleForm({ bill, paidInto, onDone, planId: planProp, vehi
 
   const sq = shopQ.trim().toLowerCase()
   // Best match first (the old list was A to Z cut at 8, so a name starting with P never showed when many others contained the letters):
-  // 0 name starts with it, 1 a word of the name starts with it, 2 name contains it, 3 owner / phone / area contains it. Ties A to Z.
-  const rank = (s: ShopRow) => {
-    const n = s.name.toLowerCase()
-    if (n.startsWith(sq)) return 0
-    if (n.split(/[\s.,&()/-]+/).some((w) => w.startsWith(sq))) return 1
-    if (n.includes(sq)) return 2
-    return 3
-  }
-  const shopHits = sq.length < 2 ? [] : (shops.data ?? []).filter((s) => `${s.name} ${s.owner_name ?? ''} ${s.phone ?? ''} ${s.locality ?? ''}`.toLowerCase().includes(sq))
-    .map((s) => ({ s, r: rank(s) })).sort((a, b) => a.r - b.r || a.s.name.localeCompare(b.s.name, 'en', { sensitivity: 'base', numeric: true })).slice(0, 20).map((x) => x.s)
+  // best match first (name starts with it, a word of the name, name contains it, owner / phone / area), then spelling variants (welfare = Walfare)
+  const shopHits = sq.length < 2 ? [] : searchShops(shops.data ?? [], sq, { limit: 20 })
   const iq = itemQ.trim().toLowerCase()
   const itemHits = (!iq && !planId) ? [] : (catalog.data ?? []).filter((c) => c.label.toLowerCase().includes(iq) && !lines.some((l) => l.variant_id === c.variant_id) && (!planId || free(c.variant_id) > 0))
     .sort((a, b) => Number(b.on_hand > 0) - Number(a.on_hand > 0) || a.label.localeCompare(b.label)).slice(0, planId ? 40 : 8)

@@ -1,9 +1,10 @@
 import { useMemo, useState, type FormEvent } from 'react'
+import { searchShops } from '../../shared/shopSearch.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { CircleCheck, FileSpreadsheet, Download, MapPin, Pencil, Phone, Plus, Store } from 'lucide-react'
 import { supabase } from '../../shared/api/supabase'
-import { mapsUrl, must, useRoutes, type Route, type Shop } from '../../shared/api/db'
+import { mapsUrl, must, mustAll, useRoutes, type Route, type Shop } from '../../shared/api/db'
 import { callFunction } from '../../shared/api/functions'
 import { csvRecords, toCsv } from '../../shared/csv'
 import { errorMessage } from '../../shared/ui/errors'
@@ -18,7 +19,7 @@ import { usePaged } from '../../shared/ui/paging'
 
 const useShops = () => useQuery({
   queryKey: ['shop'],
-  queryFn: () => must<Shop[]>(supabase.from('shop').select('*').order('stop_seq').order('name').limit(5000)),
+  queryFn: () => mustAll<Shop>((a, b) => supabase.from('shop').select('*').order('stop_seq').order('name').order('id').range(a, b)),
 })
 const useShopLogins = () => useQuery({
   queryKey: ['profiles', 'shop'],
@@ -52,8 +53,7 @@ export default function ShopsPage() {
 
   const routeName = useMemo(() => new Map(routes.data?.map((r) => [r.id, r.name])), [routes.data])
   const all = shops.data ?? []
-  const list = all.filter((s) => (!routeFilter || s.route_id === routeFilter)
-    && (!q || `${s.name} ${s.owner_name ?? ''} ${s.phone ?? ''} ${s.code ?? ''} ${s.locality ?? ''} ${s.address ?? ''}`.toLowerCase().includes(q.toLowerCase())))
+  const list = searchShops(all.filter((s) => !routeFilter || s.route_id === routeFilter), q, { keepOrder: true })   // spelling variants too (welfare = Walfare)
   const withLogin = all.filter((s) => logins.data?.has(s.id)).length
 
   const pg = usePaged(list)
