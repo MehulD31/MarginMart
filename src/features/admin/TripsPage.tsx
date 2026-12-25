@@ -183,6 +183,7 @@ const STAGE_LOOK: Record<Stage, { badge: string; tone: string }> = {
 
 function Board({ date, onOpen }: { date: string; onOpen: (planId: string, step: Step) => void }) {
   const { t } = useTranslation()
+  const confirm = useConfirm()
   const board = useTripBoard(date)
   const [busy, setBusy] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -237,9 +238,14 @@ function Board({ date, onOpen }: { date: string; onOpen: (planId: string, step: 
                   {short && c.close_note && <p className="cell-sub text-danger">{t('trip.reasonWas', { r: c.close_note })}</p>}
                 </>
               )}
+              {c.earlier && (
+                <div className="row-between card-earlier" style={{ gap: 8, flexWrap: 'wrap', padding: '6px 10px', background: 'var(--surface-2, #f1f5f9)', borderRadius: 10 }} data-testid="card-earlier">
+                  <span className="cell-sub"><b>{t('trip.earlierTrip')}</b>: {t(`trip.stage.${stageOf(c.earlier.status, null)}`)} · {c.earlier.bills} {c.earlier.bills === 1 ? 'parchi' : 'parchis'} · {formatPaise(c.earlier.sales_paise)}</span>
+                  <button type="button" className="btn-sm" onClick={() => onOpen(c.earlier!.plan_id, 'bills')} data-testid="card-earlier-open">{t('trip.earlierView')}</button>
+                </div>)}
               {stage === 'closed' ? (
                 <div className="row" style={{ gap: 8 }}>
-                  <button type="button" className="primary grow" disabled={busy === c.vehicle_id} onClick={() => void open(c, 'load', true)}>
+                  <button type="button" className="primary grow" disabled={busy === c.vehicle_id} onClick={async () => { if (await confirm({ title: t('trip.startAnotherAsk', { v: c.vehicle }), body: t('trip.startAnotherBody', { v: c.vehicle }), confirm: t('trip.startAnotherTrip') })) void open(c, 'load', true) }}>
                     <Truck size={18} aria-hidden="true" />{busy === c.vehicle_id ? t('common.loading') : t('trip.startAnotherTrip')}</button>
                   <button type="button" className="btn-sm" disabled={busy === c.vehicle_id} onClick={() => void open(c, action.step)}>
                     <action.icon size={16} aria-hidden="true" />{action.label}</button>

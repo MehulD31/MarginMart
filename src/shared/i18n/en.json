@@ -1252,7 +1252,7 @@
     "truckBack": "Truck is back → Unload",
     "continueBilling": "Enter parchis",
     "closeTrip": "Close trip",
-    "viewTrip": "View trip", "editLoad": "Edit load", "editBack": "Edit came back", "editParchis": "Parchis", "editClose": "Close",
+    "viewTrip": "View trip", "earlierTrip": "Earlier trip today", "earlierView": "View", "startAnotherAsk": "Start another trip for {{v}}?", "startAnotherBody": "{{v}} already had a trip on this day. The earlier trip stays under View trip and Edit. Start a new one only if the truck goes out again.", "editLoad": "Edit load", "editBack": "Edit came back", "editParchis": "Parchis", "editClose": "Close",
     "startAnotherTrip": "Start another trip",
     "loaded": "Loaded",
     "sold": "Sold",

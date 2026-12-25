@@ -1252,7 +1252,7 @@
     "truckBack": "गाड़ी वापस आई → अनलोड",
     "continueBilling": "पर्चियाँ डालें",
     "closeTrip": "ट्रिप बंद करें",
-    "viewTrip": "ट्रिप देखें", "editLoad": "लोड बदलें", "editBack": "वापसी बदलें", "editParchis": "पर्चियाँ", "editClose": "बंद",
+    "viewTrip": "ट्रिप देखें", "earlierTrip": "आज की पहले की ट्रिप", "earlierView": "देखें", "startAnotherAsk": "{{v}} की दूसरी ट्रिप शुरू करें?", "startAnotherBody": "पहली ट्रिप देखें में और बदलें में रहेगी।", "editLoad": "लोड बदलें", "editBack": "वापसी बदलें", "editParchis": "पर्चियाँ", "editClose": "बंद",
     "startAnotherTrip": "एक और ट्रिप शुरू करें",
     "loaded": "लोड",
     "sold": "बिका",

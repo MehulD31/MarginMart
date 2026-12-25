@@ -13,6 +13,8 @@ export interface TripCard {
   orders: number; ordered_cases: number; loaded: number; returned: number; sold: number; left: number; sales_paise: number
   /** cases waiting on this truck from its last trip / cases this trip kept on the truck */
   carry?: number; kept?: number
+  /** the vehicle's other trip of the same day (closed or running), when this card shows a different one: so a second, empty trip never hides it */
+  earlier?: { plan_id: string; status: PlanStatus; bills: number; sales_paise: number } | null
 }
 export interface TripItem {
   variant_id: string; label: string; brand: string | null; pack_sort: number; godown: number
