@@ -248,6 +248,14 @@ function Board({ date, onOpen }: { date: string; onOpen: (planId: string, step: 
                 <button type="button" className={action.primary ? 'primary btn-block' : 'btn-block'} disabled={busy === c.vehicle_id} onClick={() => void open(c, action.step)}>
                   <action.icon size={18} aria-hidden="true" />{busy === c.vehicle_id ? t('common.loading') : action.label}</button>
               )}
+              {/* an Edit button for every step that has happened (owner, 25 Dec 2026: "need edit button everywhere"): the main button only offers the NEXT step */}
+              {c.plan_id && stage !== 'load' && (
+                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }} data-testid="card-edit">
+                  <button type="button" className="btn-sm" disabled={busy === c.vehicle_id} onClick={() => void open(c, 'load')} data-testid="edit-load"><Pencil size={14} aria-hidden="true" />{t('trip.editLoad')}</button>
+                  {(stage === 'back' || stage === 'closed') && <button type="button" className="btn-sm" disabled={busy === c.vehicle_id} onClick={() => void open(c, 'unload')} data-testid="edit-back"><Pencil size={14} aria-hidden="true" />{t('trip.editBack')}</button>}
+                  {stage !== 'onRoad' && <button type="button" className="btn-sm" disabled={busy === c.vehicle_id} onClick={() => void open(c, 'bills')} data-testid="edit-parchis"><Pencil size={14} aria-hidden="true" />{t('trip.editParchis')}</button>}
+                  {stage === 'back' && c.left <= 0 ? null : stage === 'back' && <button type="button" className="btn-sm" disabled={busy === c.vehicle_id} onClick={() => void open(c, 'close')} data-testid="edit-close"><Pencil size={14} aria-hidden="true" />{t('trip.editClose')}</button>}
+                </div>)}
             </li>)
         })}
       </ul>

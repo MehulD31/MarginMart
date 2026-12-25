@@ -1252,7 +1252,7 @@
     "truckBack": "Truck is back → Unload",
     "continueBilling": "Enter parchis",
     "closeTrip": "Close trip",
-    "viewTrip": "View trip",
+    "viewTrip": "View trip", "editLoad": "Edit load", "editBack": "Edit came back", "editParchis": "Parchis", "editClose": "Close",
     "startAnotherTrip": "Start another trip",
     "loaded": "Loaded",
     "sold": "Sold",
