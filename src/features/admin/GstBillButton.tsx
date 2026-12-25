@@ -35,7 +35,16 @@ function MakeForm({ saleId, shopId, onDone }: { saleId: string; shopId: string; 
   const seller = useGstSeller()
   const shop = useQuery({ queryKey: ['shop-gst', shopId], queryFn: () => must<{ name: string; gstin: string | null; address: string | null; locality: string | null }>(
     supabase.from('shop').select('name,gstin,address,locality').eq('id', shopId).single()) })
-  const [edit, setEdit] = useState<{ gstin?: string; name?: string; address?: string }>({})
+  // the truck this bill was sold from: its registration fills the Vehicle number box (owner, 25 Dec 2026); a counter bill starts empty
+  const truck = useQuery({ queryKey: ['gst-truck', saleId], queryFn: async () => {
+    const [sale] = await must<{ route_day_plan_id: string | null }[]>(supabase.from('cash_sale').select('route_day_plan_id').eq('id', saleId))
+    if (!sale?.route_day_plan_id) return ''
+    const [plan] = await must<{ vehicle_id: string | null }[]>(supabase.from('route_day_plan').select('vehicle_id').eq('id', sale.route_day_plan_id))
+    if (!plan?.vehicle_id) return ''
+    const [veh] = await must<{ reg_no: string | null }[]>(supabase.from('vehicle').select('reg_no').eq('id', plan.vehicle_id))
+    return veh?.reg_no ?? ''
+  } })
+  const [edit, setEdit] = useState<{ gstin?: string; name?: string; address?: string; vehicle?: string }>({})
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<Msg>(null)
   const [missing, setMissing] = useState<string[]>([])
@@ -43,13 +52,14 @@ function MakeForm({ saleId, shopId, onDone }: { saleId: string; shopId: string; 
   const gstin = (edit.gstin ?? s?.gstin ?? '').toUpperCase().replace(/\s/g, '')
   const name = edit.name ?? s?.name ?? ''
   const address = edit.address ?? [s?.address, s?.locality].filter(Boolean).join(', ')
+  const vehicle = (edit.vehicle ?? truck.data ?? '').toUpperCase()
   // GSTIN is required (owner, 14 Dec 2026: a bill went out as "Unregistered" because the box was skipped)
   const check = gstin ? validateGstin(gstin) : null
   const ok = !!check?.valid
   const make = async () => {
     if (!ok) return
     setBusy(true); setMsg(null); setMissing([])
-    const { data, error } = await supabase.rpc('gst_invoice_make', { p_cash_sale: saleId, p_gstin: gstin, p_name: name || null, p_address: address || null, p_auto: false })
+    const { data, error } = await supabase.rpc('gst_invoice_make', { p_cash_sale: saleId, p_gstin: gstin, p_name: name || null, p_address: address || null, p_auto: false, p_vehicle: vehicle.trim() || null })
     setBusy(false)
     if (error) { setMsg({ kind: 'error', text: errorMessage(t, error) }); return }
     const r = data as (GstBill & { status: 'issued' }) | { status: 'missing'; items?: string[] }
@@ -58,7 +68,7 @@ function MakeForm({ saleId, shopId, onDone }: { saleId: string; shopId: string; 
     if (seller.data) printBill(r, seller.data)
     onDone()
   }
-  if (shop.isLoading) return <p className="muted">{t('common.loading')}</p>
+  if (shop.isLoading || truck.isLoading) return <p className="muted">{t('common.loading')}</p>
   return (
     <div className="stack-lg">
       <p className="muted" style={{ margin: 0 }}>{t('gst.makeHint')}</p>
@@ -70,6 +80,8 @@ function MakeForm({ saleId, shopId, onDone }: { saleId: string; shopId: string; 
       {ok && <span className="badge badge-green" style={{ alignSelf: 'flex-start' }}>{t('gst.gstinOk', { state: check!.stateName ?? check!.stateCode ?? '' })}</span>}
       <label className="field"><span>{t('gst.name')}</span><input value={name} maxLength={120} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
       <label className="field"><span>{t('gst.address')}</span><textarea rows={2} value={address} maxLength={300} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></label>
+      <label className="field"><span>{t('gst.vehicle')}</span><input value={vehicle} maxLength={20} data-testid="gst-vehicle" placeholder="CG07DJ1091" onChange={(e) => setEdit({ ...edit, vehicle: e.target.value })} />
+        <span className="hint">{t('gst.vehicleHint')}</span></label>
       {missing.length > 0 && <Alert msg={{ kind: 'error', text: t('gst.missing', { items: missing.join(', ') }) }} />}
       <Alert msg={msg} />
       <div className="sheet-foot">
