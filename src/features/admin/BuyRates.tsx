@@ -31,7 +31,7 @@ export function BuyRates({ rows }: { rows: RateRow[] }) {
         </div>
       ))}
       {rows.length > SHOW && (
-        <button type="button" onClick={() => setAll((v) => !v)} style={{ background: 'none', border: 0, padding: '2px 0', fontSize: 11.5, color: '#b45309', fontWeight: 600, cursor: 'pointer' }}>
+        <button type="button" onClick={() => setAll((v) => !v)} data-testid="buy-rates-more" style={{ background: 'transparent', border: 0, boxShadow: 'none', minHeight: 0, width: 'auto', padding: '2px 0', marginTop: 2, fontSize: 11.5, color: '#b45309', fontWeight: 600, cursor: 'pointer' }}>
           {all ? 'Show less' : `Show all ${rows.length}`}
         </button>
       )}
