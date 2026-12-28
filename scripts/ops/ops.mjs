@@ -13,7 +13,8 @@ import { askJson, db, env, rs, say, tg, todayIST, addDays } from '../scheme-bot/
 import { syncOms } from './oms-sync.mjs'
 import { idleLowText, item, monthRange, reorderCard, reorderText, remindText, toCsv, truckLoad, waLink } from './format.mjs'
 import { dayText, weekText, smartText, stockText, chequeText, bankText, bounceText, gstAutoText } from './report.mjs'
-import { PHONE, RATE_PUBLIC, dmReply, needsAutoReply, rateDm, wantsRate, waShare } from './media.mjs'
+import { PHONE, RATE_PUBLIC, dmReply, hookItems, needsAutoReply, rateDm, wantsRate, waShare } from './media.mjs'
+import fs from 'node:fs'
 import { describe, esc, groupRows, split as splitLines, windowOf } from './activity.mjs'
 import * as ADS from './ads.mjs'
 import * as K from '../../src/shared/kharcha.js'
@@ -24,7 +25,12 @@ const smart = async () => { try { return analyze(await rpc('ops_insights', { p_d
 // Posting key (owner, 12 Nov 2026): like Vajra, get the MarginMart Page key from Mehul's "Ads MCP" user login
 // (META_USER_TOKEN). Posts made this way can be promoted as ads on the existing post (the old system-user key's
 // app is in development mode, so Meta refuses to promote its posts). Falls back to the old META_PAGE_TOKEN.
-if (process.env.META_USER_TOKEN) {
+// 28 Dec (owner: "the 2-minute check and Telegram should not touch Meta"): this ran at the top of EVERY job, so the events check
+// spent one Meta call per run on a key it never used. Now only the jobs that talk to Meta ask for it, once per run.
+let keyAsked = false
+async function metaKey() {
+  if (keyAsked || !process.env.META_USER_TOKEN) return
+  keyAsked = true
   try {
     const p = await (await fetch(`https://graph.facebook.com/v23.0/${process.env.FB_PAGE_ID}?fields=access_token&access_token=${process.env.META_USER_TOKEN}`)).json()
     if (p.access_token) process.env.META_PAGE_TOKEN = p.access_token
@@ -143,6 +149,9 @@ async function night() {
   } catch (e) { console.log('call sheet night skipped', e.message) }
   await say(text + pl + cs + money + tip)
   await mark('night', today, { cases })
+  // once a day: any DM or "RATE" comment the webhook missed (each is marked in ops_log, so nothing is answered twice)
+  try { await dms() } catch (e) { console.log('dms sweep skipped', e.message) }
+  try { await rateComments() } catch (e) { console.log('rate comments sweep skipped', e.message) }
 }
 
 async function weekly() {
@@ -202,10 +211,9 @@ async function events() {
   } catch (e) { console.log('gst auto skipped', e.message) }
   // 2a. what people did on the website (loading, bills, purchases, stock, deletes...) -> one Telegram update
   try { await activity() } catch (e) { console.log('activity skipped', e.message) }
-  // 2c. new Messenger / Instagram DMs (ad chats): alert + one automatic first reply
-  try { await dms() } catch (e) { console.log('dms skipped', e.message) }
-  // 2b. "RATE" comments on our Facebook/Instagram posts -> rate list in DM + short public reply + lead alert
-  try { await rateComments() } catch (e) { console.log('rate comments skipped', e.message) }
+  // 2b/2c. New DMs and "RATE" comments no longer polled here (28 Dec: up to ~80 Meta calls a run, every 2-10 min). Meta pushes
+  // each one to Studio's webhook (studio engine/dmhook.py), which runs MODE=hook with that one event; night() sweeps once a day
+  // for anything a webhook missed.
   // 3. items that just ran out (only items with a low-stock level set). Re-armed when stock comes back.
   try {
     const out = await db('stock?low_threshold=gt.0&on_hand=lte.0&select=variant_id,variant(flavour_en,active,pack(name_en,active))')
@@ -619,47 +627,52 @@ async function audience() {
 // New Messenger / Instagram DMs (ad chats): alert the KD group for each new customer message, and send ONE automatic
 // first reply when the Page hasn't answered in 24 h (rate-list message for "rate", else a greeting asking shop + area).
 async function dms() {
-  const tok = process.env.META_PAGE_TOKEN, page = process.env.FB_PAGE_ID, ig = process.env.IG_USER_ID
+  await metaKey()
+  const tok = process.env.META_PAGE_TOKEN, page = process.env.FB_PAGE_ID
   if (!tok || !page) return
-  const since = Date.now() - 2 * 864e5
   let failed = null
   for (const platform of ['messenger', 'instagram']) {
     let convs = []
     try {
-      const j = await (await fetch(`${G}/${page}/conversations?platform=${platform}&fields=id,updated_time,participants,messages.limit(6){id,message,from,created_time}&limit=25&access_token=${tok}`)).json()
+      const j = await (await fetch(`${G}/${page}/conversations?platform=${platform}&fields=${CONV_FIELDS}&limit=25&access_token=${tok}`)).json()
       if (j.error) throw new Error(j.error.message)
       convs = j.data ?? []
     } catch (e) { failed = `${platform}: ${e.message.slice(0, 120)}`; continue }
-    const mine = [page, ig].filter(Boolean)
-    for (const c of convs) {
-      if (Date.parse(c.updated_time) < since) continue
-      const msgs = c.messages?.data ?? []
-      const them = (c.participants?.data ?? []).find((p) => !mine.includes(p.id))
-      const net = platform === 'instagram' ? 'Instagram' : 'Messenger'
-      // alert every new customer message once
-      for (const m of [...msgs].reverse()) {
-        if (mine.includes(m.from?.id) || !m.message || Date.parse(m.created_time) < since || await done('dm', m.id)) continue
-        await say(`💬 <b>${net}</b> · ${esc(m.from?.name ?? m.from?.username ?? them?.name ?? 'koi')}\n"${esc(String(m.message).slice(0, 300))}"\n→ Meta Business Suite inbox me reply karo.`, { parse_mode: 'HTML' })
-        await mark('dm', m.id, { conv: c.id, net })
-      }
-      // one automatic first reply per conversation per day
-      if (them && needsAutoReply(msgs, mine) && !(await done('dm-auto', `${c.id}:${today}`))) {
-        const last = msgs.find((m) => !mine.includes(m.from?.id))
-        try {
-          const r = await (await fetch(`${G}/${page}/messages?access_token=${tok}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ recipient: { id: them.id }, messaging_type: 'RESPONSE', message: { text: dmReply(platform === 'messenger' ? them.name : '', last?.message) } }) })).json()
-          if (r.error) throw new Error(r.error.message)
-          await mark('dm-auto', `${c.id}:${today}`, { net, rate: wantsRate(last?.message) })
-        } catch (e) { failed = `${net} reply: ${e.message.slice(0, 120)}` }
-      }
-    }
+    for (const c of convs) failed = (await dmConv(c, platform)) ?? failed
   }
   if (failed && !(await done('dm-fail', today))) { await say(`⚠️ DM check me dikkat: ${failed}`); await mark('dm-fail', today) }
+}
+const CONV_FIELDS = 'id,updated_time,participants,messages.limit(6){id,message,from,created_time}'
+/** One conversation: alert each new customer message once, and one automatic first reply a day. Returns a failure text or null. */
+async function dmConv(c, platform) {
+  const tok = process.env.META_PAGE_TOKEN, page = process.env.FB_PAGE_ID, ig = process.env.IG_USER_ID
+  const since = Date.now() - 2 * 864e5
+  const mine = [page, ig].filter(Boolean)
+  if (Date.parse(c.updated_time) < since) return null
+  const msgs = c.messages?.data ?? []
+  const them = (c.participants?.data ?? []).find((p) => !mine.includes(p.id))
+  const net = platform === 'instagram' ? 'Instagram' : 'Messenger'
+  for (const m of [...msgs].reverse()) {
+    if (mine.includes(m.from?.id) || !m.message || Date.parse(m.created_time) < since || await done('dm', m.id)) continue
+    await say(`💬 <b>${net}</b> · ${esc(m.from?.name ?? m.from?.username ?? them?.name ?? 'koi')}\n"${esc(String(m.message).slice(0, 300))}"\n→ Meta Business Suite inbox me reply karo.`, { parse_mode: 'HTML' })
+    await mark('dm', m.id, { conv: c.id, net })
+  }
+  if (them && needsAutoReply(msgs, mine) && !(await done('dm-auto', `${c.id}:${today}`))) {
+    const last = msgs.find((m) => !mine.includes(m.from?.id))
+    try {
+      const r = await (await fetch(`${G}/${page}/messages?access_token=${tok}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ recipient: { id: them.id }, messaging_type: 'RESPONSE', message: { text: dmReply(platform === 'messenger' ? them.name : '', last?.message) } }) })).json()
+      if (r.error) throw new Error(r.error.message)
+      await mark('dm-auto', `${c.id}:${today}`, { net, rate: wantsRate(last?.message) })
+    } catch (e) { return `${net} reply: ${e.message.slice(0, 120)}` }
+  }
+  return null
 }
 // Comments asking for rates on posts from the last 14 days. Each comment allows ONE private reply (Meta rule), sent once
 // (ops_log job=cdm). If Meta refuses (no messaging permission / already replied), the public reply still goes and the
 // group is told once a day so a person can follow up.
 async function rateComments() {
+  await metaKey()
   const tok = process.env.META_PAGE_TOKEN, page = process.env.FB_PAGE_ID, ig = process.env.IG_USER_ID
   if (!tok || (!page && !ig)) return
   const get = async (p) => { const j = await (await fetch(`${G}/${p}${p.includes('?') ? '&' : '?'}access_token=${tok}`)).json(); if (j.error) throw new Error(j.error.message); return j }
@@ -676,18 +689,40 @@ async function rateComments() {
         found.push({ net: 'fb', id: c.id, text: c.message, who: c.from?.name, mine: c.from?.id === page })
     } catch (e) { console.log('fb comments', p.fb_post_id, e.message) }
   }
-  const post = async (p, body) => { const r = await fetch(`${G}/${p}?access_token=${tok}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); const j = await r.json(); if (j.error) throw new Error(j.error.message); return j }
   let failed = null
-  for (const c of found) {
-    if (c.mine || !wantsRate(c.text) || await done('cdm', c.id)) continue
-    let dm = 'ok'
-    try { await post(`${c.net === 'ig' ? ig : page}/messages`, { recipient: { comment_id: c.id }, message: { text: rateDm(c.net === 'fb' ? c.who : '') } }) }
-    catch (e) { dm = e.message.slice(0, 150); failed = dm }
-    try { await post(c.net === 'ig' ? `${c.id}/replies` : `${c.id}/comments`, { message: dm === 'ok' ? RATE_PUBLIC : `Rate list ke liye WhatsApp karein 📲 ${PHONE} 🙏` }) } catch (e) { console.log('public reply', e.message) }
-    await mark('cdm', c.id, { net: c.net, who: c.who, dm })
-    await say(`💬 ${c.net === 'ig' ? 'Instagram' : 'Facebook'}: ${c.who ?? 'koi'} ne "${String(c.text).slice(0, 60)}" comment kiya. ${dm === 'ok' ? 'Rate list wala DM chala gaya ✅' : 'DM nahi gaya (Meta ne roka), unhe reply me number de diya. Ho sake to khud message karo.'}`)
-  }
+  for (const c of found) failed = (await rateOne(c)) ?? failed
   if (failed && !(await done('cdm-fail', today))) { await say(`⚠️ Comment pe DM nahi ja raha: ${failed}. Meta page settings me messaging permission check karni padegi.`); await mark('cdm-fail', today) }
+}
+/** One comment {net, id, text, who, mine}: a rate-list DM + a short public reply + a lead alert, once. Returns the DM failure or null. */
+async function rateOne(c) {
+  const tok = process.env.META_PAGE_TOKEN, page = process.env.FB_PAGE_ID, ig = process.env.IG_USER_ID
+  if (!tok || c.mine || !wantsRate(c.text) || await done('cdm', c.id)) return null
+  const post = async (p, body) => { const r = await fetch(`${G}/${p}?access_token=${tok}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); const j = await r.json(); if (j.error) throw new Error(j.error.message); return j }
+  let dm = 'ok', failed = null
+  try { await post(`${c.net === 'ig' ? ig : page}/messages`, { recipient: { comment_id: c.id }, message: { text: rateDm(c.net === 'fb' ? c.who : '') } }) }
+  catch (e) { dm = e.message.slice(0, 150); failed = dm }
+    try { await post(c.net === 'ig' ? `${c.id}/replies` : `${c.id}/comments`, { message: dm === 'ok' ? RATE_PUBLIC : `Rate list ke liye WhatsApp karein 📲 ${PHONE} 🙏` }) } catch (e) { console.log('public reply', e.message) }
+  await mark('cdm', c.id, { net: c.net, who: c.who, dm })
+  await say(`💬 ${c.net === 'ig' ? 'Instagram' : 'Facebook'}: ${c.who ?? 'koi'} ne "${String(c.text).slice(0, 60)}" comment kiya. ${dm === 'ok' ? 'Rate list wala DM chala gaya ✅' : 'DM nahi gaya (Meta ne roka), unhe reply me number de diya. Ho sake to khud message karo.'}`)
+  return failed
+}
+// MODE=hook (28 Dec): Meta pushes one new DM or comment to Studio's webhook (studio engine/dmhook.py), which runs this job with
+// EVENT_FILE = that event. Only that one comment / conversation is read, so a quiet day costs no Meta calls at all.
+async function hook() {
+  const ev = JSON.parse(fs.readFileSync(env('EVENT_FILE'), 'utf8'))
+  const page = process.env.FB_PAGE_ID, ig = process.env.IG_USER_ID
+  const { comments, chats } = hookItems(ev, page, ig)
+  if (!comments.length && !chats.length) return console.log('hook: nothing for KD in this event')
+  await metaKey()
+  const tok = process.env.META_PAGE_TOKEN
+  for (const c of comments) { const f = await rateOne(c); if (f) console.log('hook comment', c.id, f) }
+  for (const { platform, user } of chats) {
+    try {
+      const j = await (await fetch(`${G}/${page}/conversations?platform=${platform}&user_id=${user}&fields=${CONV_FIELDS}&access_token=${tok}`)).json()
+      if (j.error) throw new Error(j.error.message)
+      for (const c of j.data ?? []) { const f = await dmConv(c, platform); if (f) console.log('hook dm', f) }
+    } catch (e) { console.log('hook conversation', platform, e.message) }
+  }
 }
 // 19:30 job: every approved post (max 5). With POST_ID (⚡ in Telegram): just that one, right now.
 /** The oldest queued Reel the group has already seen (preview sent). One that is still waiting for its preview must not block the
@@ -698,6 +733,7 @@ async function nextReel() {
   return []
 }
 async function social() {
+  await metaKey()
   const id = process.env.POST_ID
   // Reels go out one per evening (oldest approved first) so a batch that became 3 Reels fills 3 days, not one feed burst
   // The evening job is triggered several times (19:30, then two retries), so a Reel already posted today stops the next one:
@@ -802,7 +838,7 @@ async function order() {
   await sendOrder(reorder)
 }
 
-const jobs = { morning, night, weekly, events, month, watchdog, social, ask, diag, media, ads, audience, order, oms }
+const jobs = { morning, night, weekly, events, month, watchdog, social, ask, diag, media, ads, audience, order, oms, hook }
 if (!jobs[MODE]) throw new Error(`unknown MODE ${MODE}`)
 try { await jobs[MODE]() } catch (e) {
   console.error(e)

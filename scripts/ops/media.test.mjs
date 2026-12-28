@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { captionPrompt, fallbackCaption, finishCaption, mediaOf, PHONE, postIdOf, previewButtons, TAGS, tooBig, waShare, wantsRate, rateDm, GROUP, dmReply, needsAutoReply } from './media.mjs'
+import { captionPrompt, fallbackCaption, finishCaption, mediaOf, PHONE, postIdOf, previewButtons, TAGS, tooBig, waShare, wantsRate, rateDm, GROUP, dmReply, needsAutoReply, hookItems } from './media.mjs'
 
 const ID = '11111111-2222-3333-4444-555555555555'
 
@@ -90,5 +90,32 @@ describe('DM auto-reply', () => {
     expect(dmReply('Ravi', 'rate batao')).toContain(GROUP)
     expect(dmReply('Ravi Kumar', 'hello')).toContain('Ravi ji')
     expect(dmReply('', 'hello')).toContain('Dukaan ka naam')
+  })
+})
+describe('hookItems (Meta webhook -> what KD answers)', () => {
+  const PAGE = '1428432177022562', IG = '17841449663127112'
+  it('reads a new Instagram comment and a Facebook top-level comment, never our own or a reply in a thread', () => {
+    const ig = { object: 'instagram', entry: [{ id: IG, changes: [
+      { field: 'comments', value: { id: 'c1', text: 'RATE', from: { id: '9', username: 'shop_raipur' }, media: { id: 'm1' } } },
+      { field: 'comments', value: { id: 'c2', text: 'thanks', parent_id: 'c1', from: { id: '9' } } },
+      { field: 'comments', value: { id: 'c3', text: 'RATE', from: { id: IG } } }] }] }
+    expect(hookItems(ig, PAGE, IG).comments).toEqual([
+      { net: 'ig', id: 'c1', text: 'RATE', who: 'shop_raipur', mine: false }, { net: 'ig', id: 'c3', text: 'RATE', who: undefined, mine: true }])
+    const fb = { object: 'page', entry: [{ id: PAGE, changes: [
+      { field: 'feed', value: { item: 'comment', verb: 'add', comment_id: 'p_1', post_id: 'p', parent_id: 'p', message: 'rate?', from: { id: '5', name: 'Ramesh' } } },
+      { field: 'feed', value: { item: 'comment', verb: 'add', comment_id: 'p_2', post_id: 'p', parent_id: 'p_1', message: 'RATE', from: { id: '5' } } },
+      { field: 'feed', value: { item: 'reaction', verb: 'add', post_id: 'p' } }] }] }
+    expect(hookItems(fb, PAGE, IG).comments).toEqual([{ net: 'fb', id: 'p_1', text: 'rate?', who: 'Ramesh', mine: false }])
+  })
+  it('reads who sent a DM, once per person, and skips echoes of our own messages', () => {
+    const ev = { object: 'page', entry: [{ id: PAGE, messaging: [
+      { sender: { id: '77' }, recipient: { id: PAGE }, message: { mid: 'a', text: 'hi' } },
+      { sender: { id: '77' }, recipient: { id: PAGE }, message: { mid: 'b', text: 'rate' } },
+      { sender: { id: PAGE }, recipient: { id: '77' }, message: { mid: 'c', text: 'Namaste', is_echo: true } },
+      { sender: { id: '88' }, recipient: { id: PAGE }, read: { watermark: 1 } }] }] }
+    expect(hookItems(ev, PAGE, IG).chats).toEqual([{ platform: 'messenger', user: '77' }])
+    expect(hookItems({ object: 'instagram', entry: [{ id: IG, messaging: [{ sender: { id: '66' }, message: { mid: 'x', text: 'RATE' } }] }] }, PAGE, IG).chats)
+      .toEqual([{ platform: 'instagram', user: '66' }])
+    expect(hookItems({}, PAGE, IG)).toEqual({ comments: [], chats: [] })
   })
 })

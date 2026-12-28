@@ -101,3 +101,27 @@ export function needsAutoReply(messages, pageIds, now = Date.now()) {
   const lastPage = list.find((m) => pageIds.includes(m.from?.id))
   return !lastPage || now - Date.parse(lastPage.created_time) > 24 * 3600e3
 }
+
+/** What a Meta webhook event (studio engine/dmhook.py passes it as it came) holds for KD (28 Dec 2026):
+ *  comments = new top-level comments {net, id, text, who, mine}; chats = customers who just sent a DM {platform, user}.
+ *  Instagram object: entry.changes field "comments" + entry.messaging; Page object: entry.changes field "feed"
+ *  (item comment, verb add) + entry.messaging. Our own replies and message echoes are left out. */
+export function hookItems(ev, pageId, igId) {
+  const comments = [], chats = [], mine = [pageId, igId].filter(Boolean).map(String)
+  const platform = ev?.object === 'instagram' ? 'instagram' : 'messenger'
+  for (const e of ev?.entry ?? []) {
+    for (const ch of e.changes ?? []) {
+      const v = ch.value ?? {}
+      if (ch.field === 'comments' && !v.parent_id && v.id)
+        comments.push({ net: 'ig', id: String(v.id), text: v.text ?? '', who: v.from?.username, mine: mine.includes(String(v.from?.id)) })
+      if (ch.field === 'feed' && v.item === 'comment' && v.verb === 'add' && v.comment_id && (!v.parent_id || v.parent_id === v.post_id))
+        comments.push({ net: 'fb', id: String(v.comment_id), text: v.message ?? '', who: v.from?.name, mine: mine.includes(String(v.from?.id)) })
+    }
+    for (const m of e.messaging ?? []) {
+      const user = String(m.sender?.id ?? '')
+      if (!m.message || m.message.is_echo || !user || mine.includes(user)) continue
+      if (!chats.some((c) => c.user === user && c.platform === platform)) chats.push({ platform, user })
+    }
+  }
+  return { comments, chats }
+}
