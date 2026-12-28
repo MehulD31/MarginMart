@@ -8,6 +8,8 @@ import { useAuth } from '../../shared/api/auth'
 import { formatPaise } from '../../shared/money'
 import { Alert, Empty, PageHeader, Sheet, Skeleton } from '../../shared/ui/kit'
 import { todayIST } from './opsData'
+import { BuyRates } from './BuyRates'
+import { listMap, rateRows, type BuyRate, type ListRow } from './callRates'
 
 type CallStatus = 'pending' | 'called' | 'order_taken' | 'no_answer' | 'callback'
 
@@ -218,6 +220,17 @@ export default function CallSheetPage() {
     ),
   })
 
+  const ratesQ = useQuery({
+    queryKey: ['call_sheet_rates'],
+    queryFn: () => must<Record<string, BuyRate[]>>(supabase.rpc('shop_buy_rates')),
+    staleTime: 5 * 60_000,
+  })
+  const listQ = useQuery({
+    queryKey: ['call_sheet_list_prices'],
+    queryFn: () => must<ListRow[]>(supabase.rpc('counter_catalog')),
+    staleTime: 10 * 60_000,
+  })
+  const listPrices = useMemo(() => listMap(listQ.data), [listQ.data])
   const routeById = useMemo(() => new Map((routesQ.data ?? []).map((r) => [r.id, r])), [routesQ.data])
   const dow = isoDow(callDate)
 
@@ -692,6 +705,7 @@ export default function CallSheetPage() {
                                 <span>🆕 No past orders in app · Pitch starter pack (Dew/Sting/Aquafina)</span>
                               </div>
                             )}
+                            {s.shop_id && <BuyRates rows={rateRows(ratesQ.data?.[s.shop_id], listPrices)} />}
                           </td>
                           <td data-label="Call" style={{ maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }}>
                             {s.contact_name && <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 4, color: '#334155', wordBreak: 'break-word' }}>👤 {s.contact_name}</div>}
