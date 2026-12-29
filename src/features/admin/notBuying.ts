@@ -13,7 +13,8 @@ export type FieldStats = {
 }
 export type Tab = 'never' | 'stopped' | 'dropping' | 'new'
 export const STOP_DAYS = 30
-export const NEW_DAYS = 60
+// 30, not 60: 715 shops were imported on 7 Nov and 131 on 21 Nov; those are not new shops.
+export const NEW_DAYS = 30
 
 export const RESULTS = [
   { key: 'order', label: 'Order taken', emoji: '✅' },
@@ -36,7 +37,7 @@ export function tabsOf(s: NbShop, today: string): Tab[] {
   if (!s.last) t.push('never')
   else if (daysBetween(s.last, today) > STOP_DAYS) t.push('stopped')
   else if (s.usual > 0 && s.v30 < s.usual / 2) t.push('dropping')
-  if (daysBetween(s.created, today) <= NEW_DAYS) t.push('new')
+  if (s.added_by || daysBetween(s.created, today) <= NEW_DAYS) t.push('new')
   return t
 }
 

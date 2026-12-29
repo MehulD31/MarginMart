@@ -14,9 +14,11 @@ const TABS: { key: Tab; label: string; hint: string }[] = [
   { key: 'never', label: 'Never ordered', hint: 'In the app, but no bill, order or invoice ever.' },
   { key: 'stopped', label: 'Stopped', hint: 'Bought before, nothing in the last 30 days.' },
   { key: 'dropping', label: 'Dropping', hint: 'Still buying, but under half of their usual month.' },
-  { key: 'new', label: 'New shops', hint: 'Added in the last 60 days.' },
+  { key: 'new', label: 'New shops', hint: 'Added in the last 30 days, or added from the field.' },
 ]
 const PAGE = 40
+/** Whole rupees: "₹1,78,142", not "₹1,78,141.84". */
+const rs = (paise: number) => formatPaise(Math.round(paise / 100) * 100)
 const shortDate = (iso: string) => new Date(iso.length > 10 ? iso : iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
 const mapUrl = (s: NbShop) => s.lat != null && s.lng != null
   ? `https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}`
@@ -90,9 +92,9 @@ export default function NotBuyingPage() {
           <Stat label="Never ordered" value={byTab.never.length} />
           <Stat label="Stopped" value={byTab.stopped.length} />
           <Stat label="Dropping" value={byTab.dropping.length} />
-          {lost > 0 && <Stat label="Lost per month" value={formatPaise(lost)} tone="warn" />}
+          {lost > 0 && <Stat label="Lost per month" value={rs(lost)} tone="warn" />}
           <Stat label="Visits (7 days)" value={st?.visits ?? '–'} />
-          <Stat label="Bought after visit" value={st ? `${st.converted}${st.converted_paise ? ' · ' + formatPaise(st.converted_paise) : ''}` : '–'} tone="good" />
+          <Stat label="Bought after visit" value={st ? `${st.converted}${st.converted_paise ? ' · ' + rs(st.converted_paise) : ''}` : '–'} tone="good" />
           <Stat label="New shops (7 days)" value={st?.new_shops ?? '–'} />
         </div>
         {!!st?.people.length && (
@@ -100,7 +102,7 @@ export default function NotBuyingPage() {
             <table className="table" style={{ fontSize: 13 }}>
               <thead><tr><th>Last 7 days</th><th>Visits</th><th>Shops added</th><th>Orders</th><th>Order value</th></tr></thead>
               <tbody>{st.people.map((p) => (
-                <tr key={p.name}><td>{p.name}</td><td>{p.visits}</td><td>{p.added}</td><td>{p.orders}</td><td>{formatPaise(p.order_paise)}</td></tr>
+                <tr key={p.name}><td>{p.name}</td><td>{p.visits}</td><td>{p.added}</td><td>{p.orders}</td><td>{rs(p.order_paise)}</td></tr>
               ))}</tbody>
             </table>
           </div>
@@ -169,13 +171,13 @@ function ShopCard({ s, today, me, onOrder, onVisit }: { s: NbShop; today: string
       <div className="row-between" style={{ alignItems: 'flex-start', gap: 8 }}>
         <div style={{ minWidth: 0 }}>
           <div className="cell-title" style={{ overflowWrap: 'anywhere' }}>{s.name}</div>
-          <div className="cell-sub">{[s.owner, s.area, s.route].filter(Boolean).join(' · ')}</div>
+          <div className="cell-sub">{[s.owner, s.area, s.route && !(s.area && s.route.toLowerCase().includes(s.area.trim().toLowerCase())) ? s.route : s.route?.split(' · ')[0]].filter(Boolean).join(' · ')}</div>
         </div>
         {dist != null && <span className="badge" style={{ whiteSpace: 'nowrap' }}>{dist < 1 ? `${Math.round(dist * 1000)} m` : `${dist.toFixed(1)} km`}</span>}
       </div>
       <div style={{ marginTop: 6, fontSize: 13, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
         <span style={{ fontWeight: 600, color: s.last ? '#b45309' : '#64748b' }}>{lastText(s, today)}</span>
-        {s.usual > 0 && <span className="cell-sub">· usual {formatPaise(s.usual)}/month{s.v30 > 0 ? `, last 30 days ${formatPaise(s.v30)}` : ''}</span>}
+        {s.usual > 0 && <span className="cell-sub">· usual {rs(s.usual)}/month{s.v30 > 0 ? `, last 30 days ${rs(s.v30)}` : ''}</span>}
         {s.added_by && <span className="cell-sub">· added by {s.added_by} on {shortDate(s.created)}</span>}
       </div>
       {s.top.length > 0 && <div className="cell-sub" style={{ marginTop: 2 }}>Used to buy: {s.top.join(', ')}</div>}

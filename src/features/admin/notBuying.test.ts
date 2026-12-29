@@ -17,7 +17,9 @@ describe('tabsOf', () => {
     expect(tabsOf(s({ last: '2026-12-20', usual: 10000, v30: 4000 }), T)).toEqual(['dropping'])
     expect(tabsOf(s({ last: '2026-12-20', usual: 10000, v30: 6000 }), T)).toEqual([])
   })
-  it('new shop added in the last 60 days, also never', () => expect(tabsOf(s({ created: '2026-12-28' }), T)).toEqual(['never', 'new']))
+  it('new shop added in the last 30 days, also never', () => expect(tabsOf(s({ created: '2026-12-28' }), T)).toEqual(['never', 'new']))
+  it('a bulk-imported shop from 7 Nov is not new', () => expect(tabsOf(s({ created: '2026-11-07' }), T)).toEqual(['never']))
+  it('a shop added from the field stays new', () => expect(tabsOf(s({ created: '2026-11-07', added_by: 'Happy' }), T)).toEqual(['never', 'new']))
 })
 
 describe('sortShops', () => {
