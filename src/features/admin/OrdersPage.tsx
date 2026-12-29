@@ -13,6 +13,7 @@ import { Alert, Empty, PageHeader, Sheet, Skeleton, type Msg } from '../../share
 import { DateField } from '../../shared/ui/DateField'
 import { DeleteButton } from '../../shared/ui/DeleteButton'
 import { OrderEditor } from './OrderEditor'
+import { NewShopForm } from './NewShopForm'
 import { isLive, linesCases, linesTotal, ordersByDate, planDates, useOrderCounts, useOrdersFor, usePlans, todayIST, addDays, type AdminOrder, type Plan } from './opsData'
 import { useLocaleDate } from './opsData'
 import { Pager } from '../../shared/ui/Pager'
@@ -171,6 +172,7 @@ export function AddOrder({ initialDate, initialVehicle, initialShopId, onReady }
   const [vehicle, setVehicle] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [adding, setAdding] = useState(false)
   const shops = useQuery({
     queryKey: ['shop', 'active-all'],
     queryFn: () => mustAll<ShopWithRoute>((a, b) => supabase.from('shop').select('*, route(name)').eq('active', true).order('name').order('id').range(a, b)),
@@ -220,12 +222,22 @@ export function AddOrder({ initialDate, initialVehicle, initialShopId, onReady }
   }
 
   const list = searchShops(shops.data ?? [], q, { keepOrder: true })
+  // + New shop (owner, 29 Dec 2026): the salesman finds a shop that is not in the app, adds it here and takes its order at once.
+  const added = async (id: string) => {
+    setAdding(false)
+    const s = await must<ShopWithRoute>(supabase.from('shop').select('*, route(name)').eq('id', id).single())
+    void qc.invalidateQueries({ queryKey: ['shop'] }); void qc.invalidateQueries({ queryKey: ['shops_not_buying'] })
+    pickShop(s)
+  }
   return (
     <div className="stack">
       <label className="field"><span>{t('orders.deliveryDay')}</span>
         <DateField min={todayIST()} max={addDays(todayIST(), 14)} value={date} onChange={changeDate} /></label>
-      {!shop ? <>
+      {!shop && adding ? <NewShopForm initialName={q.trim()} withGps onDone={(s) => void added(s.id)} onCancel={() => setAdding(false)} />
+      : !shop ? <>
         <input type="search" aria-label={t('shops.searchLabel')} placeholder={t('shops.searchLabel')} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+        <button type="button" className={list.length === 0 && q.trim() ? 'primary' : 'btn-sm'} data-testid="order-new-shop" style={{ alignSelf: 'flex-start' }} onClick={() => setAdding(true)}>
+          <Plus size={16} aria-hidden="true" /> {q.trim() && list.length === 0 ? t('orders.addTyped', { name: q.trim() }) : t('newShop.button')}</button>
         {shops.isLoading ? <Skeleton /> : list.length === 0 ? <p className="muted">{t('common.noMatches')}</p> : (
           <ul className="plain-list more-list">{list.map((s) => (
             <li key={s.id}><button type="button" className="btn-block" onClick={() => pickShop(s)}>

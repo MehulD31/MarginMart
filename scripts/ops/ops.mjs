@@ -12,7 +12,7 @@
 import { askJson, db, env, rs, say, tg, todayIST, addDays } from '../scheme-bot/lib.mjs'
 import { syncOms } from './oms-sync.mjs'
 import { idleLowText, item, monthRange, reorderCard, reorderText, remindText, toCsv, truckLoad, waLink } from './format.mjs'
-import { dayText, weekText, smartText, stockText, chequeText, bankText, bounceText, gstAutoText } from './report.mjs'
+import { dayText, fieldText, weekText, smartText, stockText, chequeText, bankText, bounceText, gstAutoText } from './report.mjs'
 import { PHONE, RATE_PUBLIC, dmReply, hookItems, needsAutoReply, rateDm, wantsRate, waShare } from './media.mjs'
 import fs from 'node:fs'
 import { describe, esc, groupRows, split as splitLines, windowOf } from './activity.mjs'
@@ -147,7 +147,9 @@ async function night() {
       cs = `\n\n📞 Call sheet: <b>${calls.length}</b> calls · <b>${ord}</b> orders (${pct}%)${cb ? ` · ${cb} callback` : ''}`
     }
   } catch (e) { console.log('call sheet night skipped', e.message) }
-  await say(text + pl + cs + money + tip)
+  let field = ''
+  try { field = fieldText(await rpc('field_stats', { p_from: today, p_to: today })); if (field) field = '\n' + field } catch (e) { console.log('field skipped', e.message) }
+  await say(text + pl + cs + field + money + tip)
   await mark('night', today, { cases })
   // once a day: any DM or "RATE" comment the webhook missed (each is marked in ops_log, so nothing is answered twice)
   try { await dms() } catch (e) { console.log('dms sweep skipped', e.message) }

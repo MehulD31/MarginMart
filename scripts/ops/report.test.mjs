@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bankText, bounceText, chequeText, dayText, gstAutoText, rs, smartText, stockText, weekText } from './report.mjs'
+import { bankText, bounceText, chequeText, dayText, fieldText, gstAutoText, rs, smartText, stockText, weekText } from './report.mjs'
 
 const empty = { day: '2026-11-08', counter: { bills: 0, cases: 0, total_paise: 0, cash_paise: 0, upi_paise: 0, margin_paise: 0, below_cost_lines: 0 },
   route: { bills: 0, cases: 0, total_paise: 0 }, collected: { cash_paise: 0, upi_paise: 0 }, top_items: [], trucks: [], open_orders_tomorrow: 0 }
@@ -117,4 +117,16 @@ describe('stock value (weekly)', () => {
   })
   it('flags a gap', () => { expect(stockText({ totals: { ...totals, gap_cases: 12, gap_paise: 600000 } })).toContain('12 peti (₹6,000) ka hisaab nahi mila') })
   it('nothing before the first purchase', () => { expect(stockText({ totals: { bought_paise: 0 } })).toBeNull() })
+})
+describe('fieldText', () => {
+  it('is empty on a day with no field work', () => expect(fieldText({ visits: 0, new_shops: 0, people: [] })).toBe(''))
+  it('lists visits, results and people', () => {
+    const s = fieldText({ visits: 5, shops_visited: 4, converted: 1, converted_paise: 52000, new_shops: 2, results: { later: 2, order: 1, closed: 0 },
+      people: [{ name: 'Happy', visits: 5, shops: 4, added: 2, orders: 1, order_paise: 52000 }] })
+    expect(s).toContain('<b>5</b> visit (4 dukan)')
+    expect(s).toContain('₹520')
+    expect(s).toContain('baad me 2, order mila 1')
+    expect(s).not.toContain('band')
+    expect(s).toContain('Happy: 5 visit, 2 nayi dukan, 1 order')
+  })
 })

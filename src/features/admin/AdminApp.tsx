@@ -2,7 +2,7 @@ import { useState, type ReactElement } from 'react'
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { BarChart3, Bot, BookOpen, FileUp, Landmark, ScanLine, Boxes, Building2, Calculator, Coins, FileText, Gift, PhoneCall, Radio, ShoppingCart, ClipboardCheck, ClipboardList, Ellipsis, History, Inbox, LayoutDashboard, Navigation, LogOut, Package, Receipt, Route as RouteIcon, Store, Tags, TrendingUp, Truck, Users, Wallet, type LucideIcon } from 'lucide-react'
+import { UserSearch, BarChart3, Bot, BookOpen, FileUp, Landmark, ScanLine, Boxes, Building2, Calculator, Coins, FileText, Gift, PhoneCall, Radio, ShoppingCart, ClipboardCheck, ClipboardList, Ellipsis, History, Inbox, LayoutDashboard, Navigation, LogOut, Package, Receipt, Route as RouteIcon, Store, Tags, TrendingUp, Truck, Users, Wallet, type LucideIcon } from 'lucide-react'
 import { useAuth } from '../../shared/api/auth'
 import { useFitTables } from '../../shared/ui/useFitTables'
 import { useStockWatch } from '../../shared/api/db'
@@ -44,6 +44,7 @@ import SalesReportPage from './SalesReportPage'
 import BuyingPage from './BuyingPage'
 import FleetPage from './FleetPage'
 import CallSheetPage from './CallSheetPage'
+import NotBuyingPage from './NotBuyingPage'
 import AttendancePage from './AttendancePage'
 
 interface Item { to: string; label: string; icon: LucideIcon; badge?: number }
@@ -79,6 +80,7 @@ export default function AdminApp() {
     // admin only, first under "More" on the phone (owner, 2 Dec 2026: "a clear tab for my buy rate and average selling rate")
     ...(profile?.role === 'admin' ? [{ to: 'products', label: t('nav.products'), icon: BarChart3 }] : []),
     { to: 'call-sheet', label: t('nav.callSheet'), icon: PhoneCall },
+    { to: 'not-buying', label: t('nav.notBuying'), icon: UserSearch },
     { to: 'attendance', label: t('nav.attendance'), icon: ClipboardCheck },
     { to: 'loading', label: t('nav.loading'), icon: Truck },
     { to: 'fleet', label: t('nav.fleet'), icon: Navigation },
@@ -158,6 +160,7 @@ export default function AdminApp() {
           <Route path="ask" element={<AssistantPage />} />
         <Route path="orders" element={<OrdersPage />} />
           <Route path="call-sheet" element={<CallSheetPage />} />
+          <Route path="not-buying" element={<NotBuyingPage />} />
           <Route path="attendance" element={<AttendancePage />} />
           <Route path="loading" element={<TripsPage />} />
       <Route path="fleet" element={<FleetPage />} />

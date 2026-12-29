@@ -12,10 +12,17 @@ import { DraftNote } from '../../shared/ui/DraftNote'
 import { PinIssued, type Issued } from './PinIssued'
 import { suggestName } from '../../shared/spelling'
 
+function phonePosition(): Promise<{ lat: number; lng: number } | null> {
+  return new Promise((res) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return res(null)
+    navigator.geolocation.getCurrentPosition((p) => res({ lat: p.coords.latitude, lng: p.coords.longitude }), () => res(null), { enableHighAccuracy: true, timeout: 8_000, maximumAge: 60_000 })
+  })
+}
+
 export interface NewShop { id: string; name: string; phone: string | null; locality: string | null; owner_name: string | null }
 
 /** Add a shop from the sale screen. All four fields required. Goes under "Direct sales"; app login only if ticked. */
-export function NewShopForm({ initialName = '', onDone, onCancel }: { initialName?: string; onDone: (s: NewShop) => void; onCancel: () => void }) {
+export function NewShopForm({ initialName = '', withGps = false, onDone, onCancel }: { initialName?: string; withGps?: boolean; onDone: (s: NewShop) => void; onCancel: () => void }) {
   const { t } = useTranslation()
   const qc = useQueryClient()
   // name, owner, phone and area are kept until the shop is added or cancelled (not when opened from a bill with a typed name)
@@ -35,8 +42,11 @@ export function NewShopForm({ initialName = '', onDone, onCancel }: { initialNam
       const dup = await must<{ name: string }[]>(supabase.from('shop').select('name').eq('phone', f.phone).limit(1))
       if (dup.length) throw new Error(t('newShop.phoneUsed', { name: dup[0].name }))
       const route = await must<{ id: string }[]>(supabase.from('route').select('id').eq('name', 'Direct sales').limit(1))
+      // Taken in the field (Take order on the phone, owner 29 Dec 2026): the shop's GPS point is where the phone is. Not at the counter.
+      const pos = withGps ? await phonePosition() : null
       const [s] = await must<NewShop[]>(supabase.from('shop').insert({
         name: f.name.trim(), owner_name: f.owner.trim(), phone: f.phone, locality: f.area.trim(), route_id: route[0].id, stop_seq: 0,
+        ...(pos ? { lat: pos.lat, lng: pos.lng } : {}),
       }).select('id, name, phone, locality, owner_name'))
       void qc.invalidateQueries({ queryKey: ['shop'] })
       draft.clear()
@@ -67,6 +77,7 @@ export function NewShopForm({ initialName = '', onDone, onCancel }: { initialNam
         <label className="field"><span>{t('newShop.area')} *</span><input maxLength={80} value={f.area} onChange={(e) => set('area')(e.target.value)} /></label>
       </div>
       {f.phone.length > 0 && !phoneOk && <p className="cell-sub text-warn">{t('newShop.badPhone')}</p>}
+      {withGps && <p className="cell-sub" style={{ margin: 0 }}>{t('newShop.gpsHint')}</p>}
       <label className="chip" style={{ alignSelf: 'flex-start' }}><input type="checkbox" checked={login} onChange={(e) => setLogin(e.target.checked)} />{t('newShop.login')}</label>
       <Alert msg={err ? { kind: 'error', text: err } : null} />
       <div className="row" style={{ gap: 8 }}>

@@ -58,6 +58,7 @@
     "catalog": "Catalogue",
     "prices": "Price lists",
     "shops": "Shops",
+    "notBuying": "Shops not buying",
     "callSheet": "Route Call Sheet",
     "network": "Routes & vehicles",
     "setup": "Setup",
@@ -560,6 +561,7 @@
     }
   },
   "orders": {
+    "addTyped": "Add \"{{name}}\" as a new shop",
     "title": "Orders",
     "sub": "{{date}} · {{n}} orders · {{total}}",
     "new": "Take an order",
@@ -1215,6 +1217,7 @@
     "amountCol": "Amount"
   },
   "newShop": {
+    "gpsHint": "The shop's location is saved from your phone. Add it while you are at the shop.",
     "button": "New shop",
     "title": "Add a new shop",
     "name": "Shop name",

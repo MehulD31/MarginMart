@@ -134,6 +134,16 @@ export function stockText(sv) {
   return L.join('\n')
 }
 
+/** Night block: field visits to shops that are not buying (owner, 29 Dec 2026), from field_stats(today, today). Empty day = ''. */
+const VISIT_HI = { order: 'order mila', later: 'baad me', not_interested: 'mana', other_dealer: 'dusre dealer se', no_owner: 'malik nahi', closed: 'band', other: 'aur' }
+export function fieldText(f) {
+  if (!f || (!n(f.visits) && !n(f.new_shops) && !(f.people ?? []).some((p) => n(p.orders)))) return ''
+  const L = ['', `🚶 Field: <b>${n(f.visits)}</b> visit (${n(f.shops_visited)} dukan) · <b>${n(f.converted)}</b> ne kharida${n(f.converted_paise) ? ` (${rs(f.converted_paise)})` : ''} · nayi dukan ${n(f.new_shops)}`]
+  const res = Object.entries(f.results ?? {}).filter(([, c]) => n(c) > 0).sort((a, b) => n(b[1]) - n(a[1]))
+  if (res.length) L.push('• ' + res.map(([k, c]) => `${VISIT_HI[k] ?? k} ${c}`).join(', '))
+  for (const p of f.people ?? []) L.push(`• ${p.name}: ${n(p.visits)} visit, ${n(p.added)} nayi dukan, ${n(p.orders)} order${n(p.order_paise) ? ` ${rs(p.order_paise)}` : ''}`)
+  return L.join('\n')
+}
 /** Morning "smart" block from insights.analyze(): who to call with their usual order, items running out, untapped shops. */
 export function smartText(a, waLink = () => null) {
   if (!a?.kpi?.all?.bills) return null
