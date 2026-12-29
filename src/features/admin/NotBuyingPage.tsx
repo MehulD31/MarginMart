@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
-import { LocateFixed, MapPin, Phone, ShoppingCart, Store, ClipboardCheck } from 'lucide-react'
+import { Download, LocateFixed, MapPin, Phone, ShoppingCart, Store, ClipboardCheck } from 'lucide-react'
 import { supabase } from '../../shared/api/supabase'
 import { must } from '../../shared/api/db'
 import { formatPaise } from '../../shared/money'
 import { searchShops } from '../../shared/shopSearch.js'
 import { Alert, Empty, PageHeader, Sheet, Skeleton } from '../../shared/ui/kit'
 import { addDays, todayIST } from './opsData'
-import { RESULTS, km, lastText, lostPerMonth, resultMeta, sortShops, tabsOf, type FieldStats, type NbShop, type Sort, type Tab, type VisitResult } from './notBuying'
+import { EXPORT_COLS, TAB_LABEL, exportRow, RESULTS, km, lastText, lostPerMonth, resultMeta, sortShops, tabsOf, type FieldStats, type NbShop, type Sort, type Tab, type VisitResult } from './notBuying'
 
 const TABS: { key: Tab; label: string; hint: string }[] = [
   { key: 'never', label: 'Never ordered', hint: 'In the app, but no bill, order or invoice ever.' },
@@ -82,10 +82,57 @@ export default function NotBuyingPage() {
   }
   const st = statsQ.data
   const lost = lostPerMonth(all, today)
+  const [exporting, setExporting] = useState(false)
+  const [exportErr, setExportErr] = useState<string | null>(null)
+  // Excel (owner, 29 Dec 2026): first sheet = the list on screen (tab, area, search and sort as shown), then one sheet per list, then 90 days of visits.
+  const exportExcel = async () => {
+    setExporting(true); setExportErr(null)
+    try {
+      const ExcelJS = (await import('exceljs')).default
+      const wb = new ExcelJS.Workbook()
+      const sheet = (name: string, cols: { header: string; key: string; width: number }[], rows: object[]) => {
+        const ws = wb.addWorksheet(name.slice(0, 31))
+        ws.columns = cols.map((c) => ({ ...c }))
+        const head = ws.getRow(1)
+        head.font = { bold: true, color: { argb: 'FFFFFFFF' } }
+        head.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF15803D' } }
+        ws.views = [{ state: 'frozen', ySplit: 1 }]
+        ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cols.length } }
+        ws.addRows(rows)
+      }
+      const cols = EXPORT_COLS.map((c) => ({ ...c }))
+      const label = [TAB_LABEL[tab], area, q.trim() && `"${q.trim()}"`].filter(Boolean).join(' ')
+      sheet(`On screen - ${label}`.replace(/[\\/?*[\]:]/g, ' '), cols, list.map((s) => exportRow(s, today)))
+      for (const t of TABS) sheet(t.label, cols, sortShops(byTab[t.key], 'gap', today).map((s) => exportRow(s, today)))
+      const since = addDays(today, -89)
+      const visits = await must<{ at: string; shop_id: string; result: VisitResult; note: string | null; by_user: string; lat: number | null; lng: number | null }[]>(
+        supabase.from('shop_visit').select('at, shop_id, result, note, by_user, lat, lng').gte('at', since + 'T00:00:00+05:30').order('at', { ascending: false }).range(0, 4999))
+      const people = visits.length ? await must<{ user_id: string; name: string }[]>(supabase.from('profiles').select('user_id, name').in('user_id', [...new Set(visits.map((v) => v.by_user))])) : []
+      const who = new Map(people.map((p) => [p.user_id, p.name]))
+      const shopBy = new Map(all.map((s) => [s.id, s]))
+      sheet('Visits (90 days)', [
+        { header: 'When', key: 'at', width: 18 }, { header: 'Shop', key: 'shop', width: 30 }, { header: 'Area', key: 'area', width: 18 },
+        { header: 'Result', key: 'result', width: 22 }, { header: 'Note', key: 'note', width: 40 }, { header: 'By', key: 'by', width: 14 }, { header: 'GPS', key: 'gps', width: 22 },
+      ], visits.map((v) => ({
+        at: new Date(v.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+        shop: shopBy.get(v.shop_id)?.name ?? '', area: shopBy.get(v.shop_id)?.area ?? '', result: resultMeta(v.result).label, note: v.note ?? '',
+        by: who.get(v.by_user) ?? '', gps: v.lat != null && v.lng != null ? `${v.lat.toFixed(5)},${v.lng.toFixed(5)}` : '',
+      })))
+      const buf = await wb.xlsx.writeBuffer()
+      const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `KD-Foods-shops-not-buying-${today}.xlsx`
+      document.body.appendChild(a); a.click(); a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 5000)
+    } catch (e) { setExportErr(e instanceof Error ? e.message : 'Export failed') } finally { setExporting(false) }
+  }
 
   return (
     <div className="stack">
-      <PageHeader title="Shops not buying" sub="Shops to visit or call: never ordered, stopped, or buying less. Tap a result after each visit." />
+      <PageHeader title="Shops not buying" sub="Shops to visit or call: never ordered, stopped, or buying less. Tap a result after each visit."
+        actions={<button type="button" data-testid="nb-export" onClick={() => void exportExcel()} disabled={exporting || !all.length}><Download size={18} aria-hidden="true" />{exporting ? 'Exporting…' : 'Export Excel'}</button>} />
+      <Alert msg={exportErr ? { kind: 'error', text: exportErr } : null} />
 
       <div className="card" data-testid="nb-summary" style={{ padding: 12 }}>
         <div className="row" style={{ gap: 16, flexWrap: 'wrap' }}>
@@ -100,7 +147,7 @@ export default function NotBuyingPage() {
         {!!st?.people.length && (
           <div style={{ marginTop: 10, overflowX: 'auto' }} data-testid="nb-people">
             <table className="table" style={{ fontSize: 13 }}>
-              <thead><tr><th>Last 7 days</th><th>Visits</th><th>Shops added</th><th>Orders</th><th>Order value</th></tr></thead>
+              <thead><tr><th>7 days</th><th>Visits</th><th>Added</th><th>Orders</th><th>Value</th></tr></thead>
               <tbody>{st.people.map((p) => (
                 <tr key={p.name}><td>{p.name}</td><td>{p.visits}</td><td>{p.added}</td><td>{p.orders}</td><td>{rs(p.order_paise)}</td></tr>
               ))}</tbody>

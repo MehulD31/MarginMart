@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { km, lastText, lostPerMonth, sortShops, tabsOf, type NbShop } from './notBuying'
+import { exportRow, km, lastText, lostPerMonth, sortShops, tabsOf, type NbShop } from './notBuying'
 
 const T = '2026-12-29'
 const s = (o: Partial<NbShop>): NbShop => ({
@@ -39,4 +39,12 @@ it('lastText', () => {
 })
 it('lostPerMonth counts stopped and dropping shops only', () => {
   expect(lostPerMonth([s({ last: '2026-10-01', usual: 1000 }), s({ last: '2026-12-20', usual: 1000, v30: 300 }), s({ usual: 0 })], T)).toBe(1700)
+})
+
+it('exportRow: whole rupees, list names, visit and map link', () => {
+  const r = exportRow(s({ name: 'Ambey', last: '2026-11-07', n: 4, usual: 35333, v30: 0, top: ['Sting', 'Dew'], lat: 21.2, lng: 81.3, visits: 2,
+    visit: { at: '2026-12-28T18:40:00Z', result: 'later', note: 'Come Monday', by: 'Happy' } }), T)
+  expect(r).toMatchObject({ shop: 'Ambey', list: 'Stopped', days: 52, bills: 4, usual: 353, top: 'Sting, Dew', visitAt: '2026-12-29', visitResult: 'Come later', visitBy: 'Happy', visits: 2 })
+  expect(r.map).toContain('21.2,81.3')
+  expect(exportRow(s({}), T)).toMatchObject({ list: 'Never ordered', last: '', days: '', map: '' })
 })

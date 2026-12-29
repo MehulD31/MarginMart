@@ -81,3 +81,28 @@ export function lostPerMonth(list: NbShop[], today: string) {
   }
   return p
 }
+
+// Excel export (owner, 29 Dec 2026: "add export button"). One row per shop; money in whole rupees; dates as yyyy-mm-dd.
+export const TAB_LABEL: Record<Tab, string> = { never: 'Never ordered', stopped: 'Stopped', dropping: 'Dropping', new: 'New shop' }
+export const EXPORT_COLS = [
+  { header: 'Shop', key: 'shop', width: 30 }, { header: 'Owner', key: 'owner', width: 18 }, { header: 'Phone', key: 'phone', width: 13 },
+  { header: 'Area', key: 'area', width: 18 }, { header: 'Route', key: 'route', width: 26 }, { header: 'List', key: 'list', width: 22 },
+  { header: 'Last bought', key: 'last', width: 12 }, { header: 'Days since', key: 'days', width: 10 }, { header: 'Bills', key: 'bills', width: 7 },
+  { header: 'Usual ₹/month', key: 'usual', width: 13 }, { header: 'Last 30 days ₹', key: 'v30', width: 13 }, { header: 'Used to buy', key: 'top', width: 40 },
+  { header: 'Last visit', key: 'visitAt', width: 12 }, { header: 'Visit result', key: 'visitResult', width: 22 }, { header: 'Visited by', key: 'visitBy', width: 14 },
+  { header: 'Visit note', key: 'visitNote', width: 36 }, { header: 'Visits', key: 'visits', width: 7 }, { header: 'Added by', key: 'addedBy', width: 14 },
+  { header: 'Added on', key: 'created', width: 12 }, { header: 'Map', key: 'map', width: 30 },
+] as const
+export type ExportRow = Record<(typeof EXPORT_COLS)[number]['key'], string | number>
+const istDay = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+export function exportRow(s: NbShop, today: string): ExportRow {
+  return {
+    shop: s.name, owner: s.owner ?? '', phone: s.phone ?? '', area: s.area ?? '', route: s.route ?? '',
+    list: tabsOf(s, today).map((t) => TAB_LABEL[t]).join(', '),
+    last: s.last ?? '', days: s.last ? daysBetween(s.last, today) : '', bills: s.n,
+    usual: Math.round(s.usual / 100), v30: Math.round(s.v30 / 100), top: s.top.join(', '),
+    visitAt: s.visit ? istDay(s.visit.at) : '', visitResult: s.visit ? resultMeta(s.visit.result).label : '', visitBy: s.visit?.by ?? '',
+    visitNote: s.visit?.note ?? '', visits: s.visits, addedBy: s.added_by ?? '', created: s.created,
+    map: s.lat != null && s.lng != null ? `https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}` : '',
+  }
+}
