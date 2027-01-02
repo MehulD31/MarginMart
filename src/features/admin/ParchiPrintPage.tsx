@@ -6,7 +6,7 @@ import { supabase } from '../../shared/api/supabase'
 import { Alert, Empty, PageHeader, Skeleton } from '../../shared/ui/kit'
 import { errorMessage } from '../../shared/ui/errors'
 import { useTranslation } from 'react-i18next'
-import { daysIn, dmy, inWords, money, pad, shift, toBills, type PrintBill, type SlipRow } from './parchiPrint'
+import { bookChecks, bookName, byVehicle, daysIn, dmy, fromApp, loadedOn, mergeBills, type AppSale, inWords, money, pad, shift, toBills, type PrintBill, type SlipRow } from './parchiPrint'
 import { todayIST } from './opsData'
 // Parchi print (owner, Dec 2026): every scanned parchi of the month, day by day, printed clean on the KD Foods bill template.
 // Pick a day on the left (or the whole month) and press Download PDF; the browser's "Save as PDF" makes the file for the accountant.
@@ -18,10 +18,35 @@ function useMonthSlips(month: string) {
     queryKey: ['parchi_print', month],
     queryFn: async () => {
       const { data, error } = await supabase.from('scan_slip')
-        .select('id, bill_no, slip_date, shop_text, shop_roman, total_paise, paid_paise, balance_paise, lines, created_at, scan_batch!inner(day)')
+        .select('id, bill_id, bill_no, slip_date, shop_text, shop_roman, total_paise, paid_paise, balance_paise, lines, created_at, scan_batch!inner(day, vehicle)')
         .gte('scan_batch.day', shift(from, -10)).lte('scan_batch.day', shift(to, 10)).limit(5000)
       if (error) throw error
-      return toBills((data ?? []) as unknown as SlipRow[], from, to)
+      // every bill entered in the app this month (same list as Sales), plus scanned parchis that never became an app bill
+      const sales = await supabase.rpc('counter_sales', { p_from: from, p_to: to })
+      if (sales.error) throw sales.error
+      const rows = (data ?? []) as unknown as SlipRow[]
+      const scanned = toBills(rows, from, to)
+      const linkedSlip = new Set(rows.filter((r) => r.bill_id).map((r) => r.id))
+      return mergeBills(fromApp((sales.data ?? []) as AppSale[], from, to), scanned, linkedSlip)
+    },
+  })
+}
+
+/** Loadings (route_day_plan) of the month: date -> vehicles that went out that day, as "name (reg no)". */
+function useMonthLoads(month: string) {
+  const from = `${month}-01`, to = `${month}-${pad(daysIn(month))}`
+  return useQuery({
+    queryKey: ['parchi_print_loads', month],
+    queryFn: async () => {
+      const { data, error } = await supabase.from('route_day_plan').select('date, vehicle:vehicle_id(name, reg_no)').gte('date', from).lte('date', to).not('vehicle_id', 'is', null)
+      if (error) throw error
+      const m = new Map<string, string[]>()
+      for (const r of (data ?? []) as unknown as { date: string; vehicle: { name: string; reg_no: string | null } | null }[]) {
+        if (!r.vehicle) continue
+        const v = r.vehicle.name   // same name Scan parchis saves, so the two can be compared
+        m.set(r.date, [...new Set([...(m.get(r.date) ?? []), v])].sort())
+      }
+      return m
     },
   })
 }
@@ -84,8 +109,20 @@ export default function ParchiPrintPage() {
   const { t } = useTranslation()
   const [month, setMonth] = useState(todayIST().slice(0, 7))
   const [day, setDay] = useState<string | 'all'>('all')
+  const [vehicle, setVehicle] = useState('all')
+  const [tab, setTab] = useState<'print' | 'books'>('print')
   const q = useMonthSlips(month)
-  const bills = useMemo(() => q.data ?? [], [q.data])
+  const all = useMemo(() => q.data ?? [], [q.data])
+  const vehicles = useMemo(() => [...new Set(all.map((b) => b.vehicle))].sort(), [all])
+  const bills = useMemo(() => (vehicle === 'all' ? all : all.filter((b) => b.vehicle === vehicle)), [all, vehicle])
+  const books = useMemo(() => bookChecks(all), [all])
+  const loads = useMonthLoads(month).data ?? new Map<string, string[]>()
+  const fleetQ = useQuery({ queryKey: ['parchi_print_fleet'], queryFn: async () => {
+    const { data, error } = await supabase.from('vehicle').select('name, reg_no').eq('active', true).order('name')
+    if (error) throw error
+    return (data ?? []) as { name: string; reg_no: string | null }[]
+  } })
+  const fleet = fleetQ.data ?? []
   const byDay = useMemo(() => {
     const m = new Map<string, PrintBill[]>()
     for (const b of bills) m.set(b.date, [...(m.get(b.date) ?? []), b])
@@ -96,37 +133,58 @@ export default function ParchiPrintPage() {
   const checks = shown.filter((b) => b.check).length
   const print = () => {
     const old = document.title
-    document.title = `KD Foods parchis ${day === 'all' ? month : dmy(day).replaceAll('/', '-')}`   // becomes the PDF file name
+    document.title = `KD Foods parchis ${day === 'all' ? month : dmy(day).replaceAll('/', '-')}${vehicle === 'all' ? '' : ` ${vehicle}`}`   // becomes the PDF file name
     window.print()
     document.title = old
   }
   return (
     <div className="stack-lg">
-      <PageHeader title="Parchi print" sub="Scanned parchis day by day on the KD Foods bill. Pick a day, then Download PDF (choose “Save as PDF”) and send it to the accountant."
+      <PageHeader title="Parchi print" sub="Every bill of the month (entered in the app or scanned), day by day and vehicle by vehicle, on the KD Foods bill. Pick a day, then Download PDF (choose “Save as PDF”) and send it to the accountant."
         actions={<button type="button" className="primary" disabled={!shown.length} onClick={print}><FileDown size={18} aria-hidden="true" />Download PDF</button>} />
       <label className="row" style={{ gap: 8 }}>Month
-        <input type="month" value={month} onChange={(e) => { if (e.target.value) { setMonth(e.target.value); setDay('all') } }} />
+        <input type="month" value={month} onChange={(e) => { if (e.target.value) { setMonth(e.target.value); setDay('all'); setVehicle('all') } }} />
+        Vehicle
+        <select value={vehicle} onChange={(e) => { setVehicle(e.target.value); setDay('all') }}>
+          <option value="all">All vehicles</option>
+          {vehicles.map((v) => <option key={v} value={v}>{v}</option>)}
+        </select>
       </label>
+      <div className="row" role="tablist" style={{ gap: 8 }}>
+        <button type="button" role="tab" aria-selected={tab === 'print'} className={tab === 'print' ? 'primary' : ''} onClick={() => setTab('print')}>Bills</button>
+        <button type="button" role="tab" aria-selected={tab === 'books'} className={tab === 'books' ? 'primary' : ''} onClick={() => setTab('books')}>Book check</button>
+      </div>
       {q.error && <Alert msg={{ kind: 'error', text: errorMessage(t, q.error) }} />}
       <div className="pp-wrap">
         <nav className="pp-days" aria-label="Days">
           <button type="button" className={day === 'all' ? 'on' : ''} onClick={() => setDay('all')}>Whole month <span>{bills.length}</span></button>
           {days.map((d) => {
-            const n = byDay.get(d)?.length ?? 0
-            return <button key={d} type="button" className={day === d ? 'on' : ''} disabled={!n} onClick={() => setDay(d)}>{dmy(d)} <span>{n || ''}</span></button>
+            const n = byDay.get(d)?.length ?? 0, loaded = (loads.get(d) ?? []).length > 0
+            const open = n > 0 || (tab === 'books' && loaded)
+            return <button key={d} type="button" className={day === d ? 'on' : ''} disabled={!open} onClick={() => setDay(d)}
+              title={loaded && !n ? 'Vehicles loaded, no parchis scanned' : undefined}>{dmy(d)} <span style={loaded && !n ? { color: '#b42318' } : undefined}>{n || (loaded && tab === 'books' ? '0' : '')}</span></button>
           })}
         </nav>
         <section className="pp-list">
-          {q.isLoading ? <Skeleton rows={4} /> : !shown.length ? <Empty icon={<Printer size={28} />} title="No scanned parchis for this day" /> : (
+          {tab === 'books' ? (q.isLoading ? <Skeleton rows={4} /> : day === 'all'
+            ? <MonthVehicles days={days} byDay={byDay} loads={loads} fleet={fleet} books={books} onDay={setDay} />
+            : <DayVehicles bills={shown} loaded={loads.get(day) ?? []} fleet={fleet} />)
+          : q.isLoading ? <Skeleton rows={4} /> : !shown.length ? <Empty icon={<Printer size={28} />} title="No bills for this day" /> : (
             <>
               <p className="muted">{shown.length} parchi{shown.length === 1 ? '' : 's'} · total ₹{money(shown.reduce((a, b) => a + b.total, 0))}
                 {checks > 0 && <> · <b style={{ color: '#b42318' }}>{checks} to check</b> (items do not add up to the total, fix them in Scan parchis)</>}</p>
-              <div className="pp-grid">{shown.map((b) => <div key={b.id} className={b.check ? 'pp-card pp-check' : 'pp-card'}><Invoice b={b} /></div>)}</div>
+              {day !== 'all' && <p className="muted">Loading that day: <b>{(loads.get(day) ?? []).join(', ') || 'no vehicle loaded'}</b></p>}
+              {byVehicle(shown).map((g) => (
+                <div key={g.vehicle} className="stack">
+                  <h3 style={{ margin: '12px 0 0' }}>{g.vehicle} · {g.bills.length} parchi{g.bills.length === 1 ? '' : 's'} · ₹{money(g.total)}</h3>
+                  <p className="muted" style={{ margin: 0 }}>Numbers {g.ranges.join(', ')}{g.books.length ? ` · book ${g.books.map(bookName).join(', ')}` : ''}</p>
+                  <div className="pp-grid">{g.bills.map((b) => <div key={b.id} className={b.check ? 'pp-card pp-check' : 'pp-card'}><Invoice b={b} /></div>)}</div>
+                </div>
+              ))}
             </>
           )}
         </section>
       </div>
-      {createPortal(<div className="pp-print">{shown.map((b) => <Invoice key={b.id} b={b} />)}</div>, document.body)}
+      {createPortal(<div className="pp-print">{(day === 'all' ? shown : byVehicle(shown).flatMap((g) => g.bills)).map((b) => <Invoice key={b.id} b={b} />)}</div>, document.body)}
       <style>{CSS}</style>
     </div>
   )
@@ -175,3 +233,93 @@ const CSS = `
   .pp-print .kd-tab th,.pp-print .kd-tab td,.pp-print .kd-sum th,.pp-print .kd-sum td{height:7.2mm}
 }
 `
+
+/** Paper book vs app: one row per bill book seen this month, with the vehicles that had a loading on the days its parchis are dated. */
+function BookTable({ books, loads }: { books: ReturnType<typeof bookChecks>; loads: Map<string, string[]> }) {
+  if (!books.length) return <Empty icon={<Printer size={28} />} title="No bills this month" />
+  const list = (ns: number[]) => (ns.length > 15 ? `${ns.slice(0, 15).join(', ')} … (+${ns.length - 15})` : ns.join(', '))
+  return (
+    <div className="stack">
+      <p className="muted">Each book has 100 pages. <b>Loaded on those days</b>: the vehicles that had a loading on the dates written on this book’s parchis.
+        Green = it loaded on every one of those days, so the book is most likely with that vehicle. <b>Missing</b>: numbers between the first and last
+        scanned page that are not in the app yet (scan them, or they are cancelled pages). More than one <b>vehicle (scan)</b> means pages were scanned under different vehicles.</p>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Book</th><th>Bills</th><th>Scanned</th><th>Dates</th><th>Vehicle (scan)</th><th>Loaded on those days</th><th>Missing</th><th>Saved twice</th></tr></thead>
+        <tbody>{books.map((b) => {
+          const hits = loadedOn(b.days, loads)
+          return (
+            <tr key={b.book}>
+              <td><b>{bookName(b.book)}</b></td><td>{b.from}–{b.to}</td><td>{b.scanned} / 100</td>
+              <td>{dmy(b.first)} – {dmy(b.last)}</td>
+              <td style={b.vehicles.length > 1 ? { color: '#b42318', fontWeight: 600 } : undefined}>{b.vehicles.join(', ')}{b.vehicles.length > 1 ? ' ⚠' : ''}</td>
+              <td>{hits.length ? hits.map((x) => (
+                <div key={x.vehicle} style={x.hit === x.of ? { color: '#067647', fontWeight: 600 } : undefined}>{x.vehicle}: {x.hit}/{x.of} days</div>
+              )) : '—'}</td>
+              <td style={b.missing.length ? { color: '#b42318' } : undefined}>{b.missing.length ? list(b.missing) : '✓ none'}</td>
+              <td style={b.twice.length ? { color: '#b42318' } : undefined}>{b.twice.length ? list(b.twice) : '—'}</td>
+            </tr>
+          )
+        })}
+        </tbody>
+      </table></div>
+    </div>
+  )
+}
+
+type Fleet = { name: string; reg_no: string | null }[]
+const vName = (f: Fleet, name: string) => { const v = f.find((x) => x.name === name); return v?.reg_no ? `${name} (${v.reg_no})` : name }
+/** Every vehicle (all of the fleet, plus any other name a scan used) in a stable order. */
+const allVehicles = (fleet: Fleet, extra: string[]) => [...new Set([...fleet.map((v) => v.name), ...extra])].sort()
+
+/** One day: every vehicle, whether it loaded, and which parchi numbers came in under it. */
+function DayVehicles({ bills, loaded, fleet }: { bills: PrintBill[]; loaded: string[]; fleet: Fleet }) {
+  const groups = new Map(byVehicle(bills).map((g) => [g.vehicle, g]))
+  return (
+    <div className="pp-grid">
+      {allVehicles(fleet, [...groups.keys(), ...loaded]).map((v) => {
+        const g = groups.get(v), went = loaded.includes(v)
+        const warn = went !== !!g   // loaded but no parchis, or parchis but no loading
+        return (
+          <div key={v} className="card stack" style={{ padding: 12, border: `2px solid ${warn ? '#f04438' : g ? '#12b76a' : '#d0d5dd'}`, borderRadius: 10 }}>
+            <strong>{vName(fleet, v)}</strong>
+            <span>Loading: <b>{went ? 'yes' : 'no'}</b></span>
+            <span>Parchis: <b>{g?.bills.length ?? 0}</b>{g ? ` · ₹${money(g.total)}` : ''}</span>
+            {g && <span>Numbers: <b>{g.ranges.join(', ')}</b></span>}
+            {g && !!g.books.length && <span>Book: <b>{g.books.map(bookName).join(', ')}</b></span>}
+            {warn && <span style={{ color: '#b42318' }}>{went ? 'Loaded but no parchis scanned for this day' : 'Parchis scanned but no loading this day'}</span>}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Whole month: one row per day, one column per vehicle: parchi count and numbers, or "loaded, not scanned". Then the book check table. */
+function MonthVehicles({ days, byDay, loads, fleet, books, onDay }: { days: string[]; byDay: Map<string, PrintBill[]>; loads: Map<string, string[]>
+  fleet: Fleet; books: ReturnType<typeof bookChecks>; onDay: (d: string) => void }) {
+  const names = allVehicles(fleet, [...[...byDay.values()].flat().map((b) => b.vehicle), ...[...loads.values()].flat()])
+  return (
+    <div className="stack-lg">
+      <p className="muted">Every day of the month. Red = the vehicle loaded but none of its parchis are scanned for that day (scan them in Scan parchis), or parchis were scanned under a vehicle that did not load.</p>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Date</th>{names.map((v) => <th key={v}>{vName(fleet, v)}</th>)}</tr></thead>
+        <tbody>{days.map((d) => {
+          const groups = new Map(byVehicle(byDay.get(d) ?? []).map((g) => [g.vehicle, g])), went = loads.get(d) ?? []
+          return (
+            <tr key={d}>
+              <td><button type="button" className="link" onClick={() => onDay(d)}>{dmy(d)}</button></td>
+              {names.map((v) => {
+                const g = groups.get(v), l = went.includes(v)
+                if (!g && !l) return <td key={v} className="muted">—</td>
+                if (!g) return <td key={v} style={{ color: '#b42318' }}>loaded, 0 scanned</td>
+                return <td key={v} style={!l ? { color: '#b42318' } : undefined}><b>{g.bills.length}</b> · {g.ranges.join(', ')}{!l ? ' (no loading)' : ''}</td>
+              })}
+            </tr>
+          )
+        })}</tbody>
+      </table></div>
+      <h3 style={{ margin: 0 }}>Books</h3>
+      <BookTable books={books} loads={loads} />
+    </div>
+  )
+}

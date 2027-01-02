@@ -3,8 +3,8 @@ import type { ScanLine } from '../../shared/parchiScan.js'
 
 export interface SlipRow { id: string; bill_no: string | null; slip_date: string | null; shop_text: string; shop_roman: string | null
   total_paise: number | null; paid_paise: number | null; balance_paise: number | null; lines: ScanLine[] | null; created_at: string
-  scan_batch: { day: string } | null }
-export interface PrintBill { id: string; no: string; date: string; shop: string; lines: ScanLine[]; total: number; paid: number; balance: number; check: boolean }
+  scan_batch: { day: string; vehicle: string | null } | null; bill_id?: string | null }
+export interface PrintBill { id: string; no: string; date: string; shop: string; lines: ScanLine[]; total: number; paid: number; balance: number; check: boolean; vehicle: string }
 
 export const pad = (n: number) => String(n).padStart(2, '0')
 export const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
@@ -43,10 +43,71 @@ export function toBills(rows: SlipRow[], from: string, to: string): PrintBill[] 
     const paid = r.paid_paise !== null ? r.paid_paise / 100 : 0
     const balance = r.balance_paise !== null ? r.balance_paise / 100 : Math.max(total - paid, 0)
     const bill = { id: r.id, no: r.bill_no ?? '', date, shop: (r.shop_text || r.shop_roman || '').trim(), lines, total, paid, balance,
-      check: Math.abs(sum - total) > 0.5, at: r.created_at }
+      check: Math.abs(sum - total) > 0.5, vehicle: r.scan_batch?.vehicle || 'No vehicle', at: r.created_at }
     const key = bill.no ? `${date}|${bill.no}` : r.id
     const old = seen.get(key)
     if (!old || old.at < bill.at) seen.set(key, bill)
   }
   return [...seen.values()].sort((a, b) => a.date.localeCompare(b.date) || (Number(a.no) || 0) - (Number(b.no) || 0))
+}
+
+/** The bill book a bill number is from: 1-100 = book 1 (001), 101-200 = book 2 (002) ... Not a number = null. */
+export const bookOf = (no: string) => { const n = Number(no.replace(/\D/g, '')); return n > 0 ? Math.ceil(n / 100) : null }
+export const bookName = (b: number) => String(b).padStart(3, '0')
+export interface BookCheck { book: number; from: number; to: number; scanned: number; first: string; last: string; days: string[]; vehicles: string[]
+  /** numbers between the lowest and highest scanned page that are not in the app */ missing: number[]
+  /** numbers saved more than once (on different days) */ twice: number[] }
+/** Paper vs app for each bill book: how many pages are scanned, which numbers in between are missing, which are saved twice, and which vehicles' scans they came in. */
+export function bookChecks(bills: PrintBill[]): BookCheck[] {
+  const books = new Map<number, PrintBill[]>()
+  for (const b of bills) { const k = bookOf(b.no); if (k !== null) books.set(k, [...(books.get(k) ?? []), b]) }
+  return [...books.entries()].sort((a, b) => a[0] - b[0]).map(([book, list]) => {
+    const count = new Map<number, number>()
+    for (const b of list) { const n = Number(b.no.replace(/\D/g, '')); count.set(n, (count.get(n) ?? 0) + 1) }
+    const nums = [...count.keys()].sort((a, b) => a - b)
+    const missing: number[] = []
+    for (let n = nums[0]; n <= nums[nums.length - 1]; n++) if (!count.has(n)) missing.push(n)
+    const dates = list.map((b) => b.date).sort()
+    return { book, from: (book - 1) * 100 + 1, to: book * 100, scanned: nums.length, first: dates[0], last: dates[dates.length - 1], days: [...new Set(dates)],
+      vehicles: [...new Set(list.map((b) => b.vehicle))].sort(), missing, twice: nums.filter((n) => (count.get(n) ?? 0) > 1) }
+  })
+}
+/** Which vehicles had a loading on the days a book's parchis are dated: [vehicle, days it loaded, of how many], most days first. */
+export function loadedOn(days: string[], loads: Map<string, string[]>): { vehicle: string; hit: number; of: number }[] {
+  const hit = new Map<string, number>()
+  for (const d of days) for (const v of new Set(loads.get(d) ?? [])) hit.set(v, (hit.get(v) ?? 0) + 1)
+  return [...hit.entries()].map(([vehicle, n]) => ({ vehicle, hit: n, of: days.length })).sort((a, b) => b.hit - a.hit || a.vehicle.localeCompare(b.vehicle))
+}
+
+/** [1,2,3,5,7,8] -> ["1–3", "5", "7–8"] */
+export function ranges(ns: number[]): string[] {
+  const s = [...new Set(ns)].sort((a, b) => a - b), out: string[] = []
+  for (let i = 0; i < s.length; i++) { let j = i; while (j + 1 < s.length && s[j + 1] === s[j] + 1) j++; out.push(i === j ? `${s[i]}` : `${s[i]}–${s[j]}`); i = j }
+  return out
+}
+/** The day's parchis grouped by the vehicle they were scanned under: count, total, bill numbers as ranges and the books they come from. */
+export function byVehicle(bills: PrintBill[]) {
+  const m = new Map<string, PrintBill[]>()
+  for (const b of bills) m.set(b.vehicle, [...(m.get(b.vehicle) ?? []), b])
+  return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([vehicle, list]) => {
+    const nums = list.map((b) => Number(b.no.replace(/\D/g, ''))).filter((n) => n > 0)
+    return { vehicle, bills: list, total: list.reduce((a, b) => a + b.total, 0), ranges: nums.length ? ranges(nums) : ['—'],
+      books: [...new Set(nums.map((n) => Math.ceil(n / 100)))].sort((a, b) => a - b) }
+  })
+}
+/** A bill entered in the app (counter_sales), in the same shape. Paid = what was received (all of it unless a part payment was recorded); the rest is balance. */
+export interface AppSale { id: string; number: string; at: string; shop: string; total_paise: number; paid_paise?: number; discount_paise?: number
+  voided: boolean; lines: { item: string; qty: number; price_paise: number }[]; vehicle?: string | null }
+const istDay = (at: string) => new Date(at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+export function fromApp(sales: AppSale[], from: string, to: string): PrintBill[] {
+  return sales.filter((s) => !s.voided).map((s) => {
+    const lines: ScanLine[] = s.lines.map((l) => ({ item: l.item, qty: Math.round(l.qty * 100) / 100, unit: null, rate: l.price_paise / 100, amount: Math.round(l.qty * l.price_paise) / 100, doubt: false }))
+    const total = s.total_paise / 100, paid = (s.paid_paise ?? s.total_paise) / 100
+    if (s.discount_paise) lines.push({ item: 'Discount', qty: null, unit: null, rate: null, amount: -s.discount_paise / 100, doubt: false })
+    return { id: s.id, no: s.number, date: istDay(s.at), shop: s.shop, lines, total, paid, balance: Math.max(total - paid, 0), check: false, vehicle: s.vehicle || 'Counter' }
+  }).filter((b) => b.date >= from && b.date <= to)
+}
+/** App bills plus scanned parchis that did not become / match an app bill (so nothing is printed twice). */
+export function mergeBills(app: PrintBill[], scans: PrintBill[], linked: Set<string>): PrintBill[] {
+  return [...app, ...scans.filter((b) => !linked.has(b.id))].sort((a, b) => a.date.localeCompare(b.date) || a.vehicle.localeCompare(b.vehicle) || (Number(a.no.replace(/\D/g, '')) || 0) - (Number(b.no.replace(/\D/g, '')) || 0))
 }
