@@ -8,6 +8,7 @@ import { errorMessage } from '../../shared/ui/errors'
 import { useTranslation } from 'react-i18next'
 import { bookChecks, bookName, byVehicle, daysIn, dmy, fromApp, loadedOn, mergeBills, type AppSale, inWords, money, pad, shift, toBills, type PrintBill, type SlipRow } from './parchiPrint'
 import { todayIST } from './opsData'
+import type { TripDetail, TripHistoryRow } from './trips'
 // Parchi print (owner, Dec 2026): every scanned parchi of the month, day by day, printed clean on the KD Foods bill template.
 // Pick a day on the left (or the whole month) and press Download PDF; the browser's "Save as PDF" makes the file for the accountant.
 // Read only: it shows what Scan parchis saved and never changes anything.
@@ -30,6 +31,17 @@ function useMonthSlips(month: string) {
       const full = dayList.find((_, i) => ((perDay[i].data ?? []) as unknown[]).length >= 500)
       if (full) throw new Error(`More than 500 bills on ${dmy(full)}: that day is cut off, tell the developer`)
       const sales = { data: perDay.flatMap((r) => (r.data ?? []) as AppSale[]) }
+      // The vehicle of a bill = the loading (trip) it was made on, as the Loading page shows it: every trip of the month, and the bills on each.
+      const trips = await supabase.rpc('trip_history', { p_from: shift(from, -1), p_to: to })
+      if (trips.error) throw trips.error
+      const details = await Promise.all(((trips.data ?? []) as TripHistoryRow[]).map((t) => supabase.rpc('trip_detail', { p_plan: t.id })))
+      const onTrip = new Map<string, string>()
+      for (const d of details) {
+        const td = d.data as TripDetail | null
+        if (d.error || !td) continue
+        for (const b of td.bills) onTrip.set(b.id, td.plan.vehicle ?? 'No vehicle')
+      }
+      for (const s of sales.data) { const v = onTrip.get(s.id); if (v) s.vehicle = v }
       const rows = (data ?? []) as unknown as SlipRow[]
       const scanned = toBills(rows, from, to)
       const linkedSlip = new Set(rows.filter((r) => r.bill_id).map((r) => r.id))
