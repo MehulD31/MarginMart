@@ -164,3 +164,18 @@ describe('reports', () => {
     expect(unbookedInvoices(lines, [])).toMatchObject([{ invoice_no: '5348', qty: 11 }])
   })
 })
+
+describe('targetRows duplicates (1 Jan 2027: the sync died with Postgres 21000)', () => {
+  const mb = (o) => ({ 'Month Year': '2027-01-01', 'Parent SKU Code': 'P1', 'Parent SKU Descr': 'PEPSI 250', 'User Must Bill Qty': 0, 'System MB Qty': 0, 'DBR Parent Target Qty': 0, 'Valid To': '2027-01-31', ...o })
+  it('gives one row per parent for the same parent twice', () => {
+    const rows = targetRows([mb({ 'System MB Qty': 10 }), mb({ 'System MB Qty': 25, 'Valid To': '2027-01-15' }), mb({ 'Parent SKU Code': 'P2' })], [], '2027-01')
+    const keys = rows.map((r) => r.kind + '|' + r.month + '|' + r.parent_sku_code)
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(rows.find((r) => r.parent_sku_code === 'P1').target_qty).toBe(25)
+  })
+  it('keeps the latest range day once per parent', () => {
+    const rg = (d, mtd) => ({ 'Parent SKU Code': 'P1', 'Parent SKU Desc': 'PEPSI', report_date: d, 'DBR Parent MTD': mtd, 'DBR Parent MTD OO': 0 })
+    const rows = targetRows([], [rg('2027-01-01', 1), rg('2027-01-02', 5), rg('2027-01-02', 3)], '2027-01')
+    expect(rows).toHaveLength(1)
+  })
+})

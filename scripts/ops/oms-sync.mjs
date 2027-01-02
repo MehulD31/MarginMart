@@ -167,12 +167,20 @@ export async function syncOms({ db, say, env, quick = false }) {
         ...ls.slice(0, 25).map((l) => `▸ ${esc(l.description)}: ${l.qty}`), '→ Maal aate hi website pe Purchases me ye invoice entry karo (Pepsi portal page pe bhi dikhega).'].join('\n'), { parse_mode: 'HTML' })
     }
     const mapped = new Map(maps.map((m) => [m.sku_code, m.variant_id]))
-    const ourChanges = changes.filter((c) => mapped.has(c.sku_code))
+    // Price news comes from the stored changes (oms_price_change) after the last announced one, so a sync that stopped half way (1 Jan 2027:
+    // the price was saved, the Telegram never went) cannot lose it. Marker: ops_log job oms-price, key sent.
+    const [sentMark] = await db('ops_log?job=eq.oms-price&key=eq.sent&select=detail')
+    const upto = sentMark?.detail?.upto ?? '2026-12-31T12:00:00Z'
+    const stored = await db(`oms_price_change?seen_at=gt.${encodeURIComponent(upto)}&select=sku_code,old_paise,new_paise,seen_at,oms_sku(description)&order=seen_at.asc&limit=500`)
+    const ourChanges = stored.filter((c) => mapped.has(c.sku_code) && c.old_paise != null && c.new_paise != null && c.old_paise !== c.new_paise)
+      .map((c) => ({ sku_code: c.sku_code, description: c.oms_sku?.description ?? c.sku_code, old: c.old_paise, now: c.new_paise, at: c.seen_at }))
     if (ourChanges.length) {
       await say(['💲 <b>Pepsi ne rate badla</b> (portal, aaj)', ...ourChanges.map((c) =>
         `▸ ${esc(item(c.description))}: ${rs(c.old)} → <b>${rs(c.now)}</b> (${c.now > c.old ? '+' : ''}${rs(c.now - c.old)}/peti)`),
       '<i>Apna selling rate check karo: Pricing &amp; margin.</i>'].join('\n'), { parse_mode: 'HTML' })
     }
+    if (stored.length) await db('ops_log?on_conflict=job,key', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify({ job: 'oms-price', key: 'sent', status: 'ok', detail: { upto: stored.at(-1).seen_at } }) })
     for (const e of events) {
       const what = e.kind === 'new' ? '🆕 Portal pe naya Pepsi order' : e.kind === 'invoiced' ? '🧾 Pepsi ne invoice bana diya' : '🔄 Pepsi order status badla'
       await say([`${what}: <b>${esc(e.key)}</b>`, e.status ? `Status: ${esc(e.status)}${e.from ? ` (pehle ${esc(e.from)})` : ''}` : '',

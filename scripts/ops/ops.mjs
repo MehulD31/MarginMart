@@ -379,6 +379,11 @@ async function watchdog() {
   try {
     if (env('OMS_USER', false)) {
       const [st] = await db('oms_state?id=eq.1&select=synced_at,ok,error')
+      // 1 Jan 2027: the sync failed on every run for a day, synced_at stayed fresh, and only the first failure was announced
+      if (st && st.ok === false && !(await done('oms-failing', today))) {
+        alerts.push(`Pepsi portal sync fail ho raha hai (rate/order/invoice ki khabar ruki hui): ${String(st.error ?? '').slice(0, 140)}`)
+        await mark('oms-failing', today)
+      }
       if (!st?.synced_at || Date.now() - Date.parse(st.synced_at) > 26 * 3600e3) {
         try { await oms() } catch { /* syncOms already alerted */ }
         const [again] = await db('oms_state?id=eq.1&select=synced_at,error')

@@ -235,7 +235,16 @@ export function targetRows(mustBill, range, month) {
   }
   for (const [code, { r }] of latest) out.push({ kind: 'range', month, parent_sku_code: code, description: clean(r['Parent SKU Desc']) ?? code, brand: clean(r.Brand),
     target_qty: 0, done_qty: num(r['DBR Parent MTD']), open_qty: num(r['DBR Parent MTD OO']), valid_to: null })
-  return out
+  // One row per (kind, month, parent SKU): the portal can list the same parent twice (several ship-to rows or valid-to dates), and a single
+  // upsert with two rows for one key fails with Postgres 21000 and stops the whole sync (1 Jan 2027, first run of the new month).
+  const byKey = new Map()
+  for (const r of out) {
+    const k = `${r.kind}|${r.month}|${r.parent_sku_code}`, was = byKey.get(k)
+    if (!was) byKey.set(k, r)
+    else byKey.set(k, { ...was, target_qty: Math.max(was.target_qty, r.target_qty), done_qty: Math.max(was.done_qty, r.done_qty), open_qty: Math.max(was.open_qty, r.open_qty),
+      valid_to: [was.valid_to, r.valid_to].filter(Boolean).sort().at(-1) ?? null })
+  }
+  return [...byKey.values()]
 }
 /** Must Bill targets that Pepsi has just set or changed (prev: Map "month|parent" -> target_qty as stored). */
 export function targetNews(prev, rows) {
