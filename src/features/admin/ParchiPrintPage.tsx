@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
 import { FileDown, Printer } from 'lucide-react'
 import { supabase } from '../../shared/api/supabase'
@@ -158,16 +158,25 @@ export default function ParchiPrintPage() {
   const shown = day === 'all' ? bills : byDay.get(day) ?? []
   const days = Array.from({ length: daysIn(month) }, (_, i) => `${month}-${pad(i + 1)}`)
   const checks = shown.filter((b) => b.check).length
-  const print = () => {
+  // what goes into the PDF: the chosen day, or (Download whole month) every day of the month in date order, each day vehicle by vehicle
+  const [printMonth, setPrintMonth] = useState(false)
+  const monthInOrder = days.flatMap((d) => byVehicle(byDay.get(d) ?? []).flatMap((g) => g.bills))
+  const toPrint = printMonth || day === 'all' ? monthInOrder : byVehicle(shown).flatMap((g) => g.bills)
+  const print = (whole: boolean) => {
     const old = document.title
-    document.title = `KD Foods parchis ${day === 'all' ? month : dmy(day).replaceAll('/', '-')}${vehicle === 'all' ? '' : ` ${vehicle}`}`   // becomes the PDF file name
+    document.title = `KD Foods parchis ${whole || day === 'all' ? month : dmy(day).replaceAll('/', '-')}${vehicle === 'all' ? '' : ` ${vehicle}`}`   // becomes the PDF file name
+    flushSync(() => setPrintMonth(whole))
     window.print()
     document.title = old
+    setPrintMonth(false)
   }
   return (
     <div className="stack-lg">
       <PageHeader title="Parchi print" sub="Every bill of the month (entered in the app or scanned), day by day and vehicle by vehicle, on the KD Foods bill. Pick a day, then Download PDF (choose “Save as PDF”) and send it to the accountant."
-        actions={<button type="button" className="primary" disabled={!shown.length} onClick={print}><FileDown size={18} aria-hidden="true" />Download PDF</button>} />
+        actions={<div className="row" style={{ flexWrap: 'wrap' }}>
+          <button type="button" className="primary" disabled={!shown.length} onClick={() => print(false)}><FileDown size={18} aria-hidden="true" />{day === 'all' ? 'Download PDF (whole month)' : `Download PDF (${dmy(day)})`}</button>
+          {day !== 'all' && <button type="button" disabled={!bills.length} onClick={() => print(true)}><FileDown size={18} aria-hidden="true" />Download whole month ({bills.length} bills)</button>}
+        </div>} />
       <div className="row-wrap" style={{ background: '#f2f4f7', padding: 12, borderRadius: 10 }}>
         <label className="stack" style={{ gap: 4 }}><b>Month</b>
           <select value={month} onChange={(e) => { setMonth(e.target.value); setDay('all'); setVehicle('all') }}>
@@ -222,7 +231,7 @@ export default function ParchiPrintPage() {
           )}
         </section>
       </div>
-      {createPortal(<div className="pp-print">{(day === 'all' ? shown : byVehicle(shown).flatMap((g) => g.bills)).map((b) => <Invoice key={b.id} b={b} />)}</div>, document.body)}
+      {createPortal(<div className="pp-print">{toPrint.map((b) => <Invoice key={b.id} b={b} />)}</div>, document.body)}
       <style>{CSS}</style>
     </div>
   )
