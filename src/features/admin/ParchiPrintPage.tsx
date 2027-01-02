@@ -69,6 +69,15 @@ function useMonthLoads(month: string) {
   })
 }
 
+/** This month and the 11 before it, newest first: "December 2026" ... */
+const monthOptions = () => {
+  const [y, m] = todayIST().split('-').map(Number)
+  return Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(Date.UTC(y, m - 1 - i, 1))
+    return { value: d.toISOString().slice(0, 7), label: d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' }) }
+  })
+}
+
 function Logo() {
   return (
     <svg viewBox="0 0 100 100" width="62" height="62" aria-hidden="true">
@@ -159,14 +168,25 @@ export default function ParchiPrintPage() {
     <div className="stack-lg">
       <PageHeader title="Parchi print" sub="Every bill of the month (entered in the app or scanned), day by day and vehicle by vehicle, on the KD Foods bill. Pick a day, then Download PDF (choose “Save as PDF”) and send it to the accountant."
         actions={<button type="button" className="primary" disabled={!shown.length} onClick={print}><FileDown size={18} aria-hidden="true" />Download PDF</button>} />
-      <label className="row" style={{ gap: 8 }}>Month
-        <input type="month" value={month} onChange={(e) => { if (e.target.value) { setMonth(e.target.value); setDay('all'); setVehicle('all') } }} />
-        Vehicle
-        <select value={vehicle} onChange={(e) => { setVehicle(e.target.value); setDay('all') }}>
-          <option value="all">All vehicles</option>
-          {vehicles.map((v) => <option key={v} value={v}>{v}</option>)}
-        </select>
-      </label>
+      <div className="row-wrap" style={{ background: '#f2f4f7', padding: 12, borderRadius: 10 }}>
+        <label className="stack" style={{ gap: 4 }}><b>Month</b>
+          <select value={month} onChange={(e) => { setMonth(e.target.value); setDay('all'); setVehicle('all') }}>
+            {monthOptions().map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+          </select>
+        </label>
+        <label className="stack" style={{ gap: 4 }}><b>Day</b>
+          <select value={day} onChange={(e) => setDay(e.target.value)}>
+            <option value="all">Whole month ({bills.length})</option>
+            {days.map((d) => <option key={d} value={d}>{dmy(d)} ({byDay.get(d)?.length ?? 0} bills)</option>)}
+          </select>
+        </label>
+        <label className="stack" style={{ gap: 4 }}><b>Vehicle</b>
+          <select value={vehicle} onChange={(e) => setVehicle(e.target.value)}>
+            <option value="all">All vehicles</option>
+            {[...new Set([...fleet.map((f) => f.name), ...vehicles])].sort().map((v) => <option key={v} value={v}>{v}</option>)}
+          </select>
+        </label>
+      </div>
       <div className="row" role="tablist" style={{ gap: 8 }}>
         <button type="button" role="tab" aria-selected={tab === 'print'} className={tab === 'print' ? 'primary' : ''} onClick={() => setTab('print')}>Bills</button>
         <button type="button" role="tab" aria-selected={tab === 'books'} className={tab === 'books' ? 'primary' : ''} onClick={() => setTab('books')}>Book check</button>
