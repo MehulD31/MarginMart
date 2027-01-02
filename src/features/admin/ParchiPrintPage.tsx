@@ -22,8 +22,14 @@ function useMonthSlips(month: string) {
         .gte('scan_batch.day', shift(from, -10)).lte('scan_batch.day', shift(to, 10)).limit(5000)
       if (error) throw error
       // every bill entered in the app this month (same list as Sales), plus scanned parchis that never became an app bill
-      const sales = await supabase.rpc('counter_sales', { p_from: from, p_to: to })
-      if (sales.error) throw sales.error
+      // counter_sales returns at most 500 bills, newest first, so a whole month comes back cut off: ask one day at a time
+      const dayList = Array.from({ length: daysIn(month) }, (_, i) => `${month}-${pad(i + 1)}`)
+      const perDay = await Promise.all(dayList.map((d) => supabase.rpc('counter_sales', { p_from: d, p_to: d })))
+      const failed = perDay.find((r) => r.error)
+      if (failed?.error) throw failed.error
+      const full = dayList.find((_, i) => ((perDay[i].data ?? []) as unknown[]).length >= 500)
+      if (full) throw new Error(`More than 500 bills on ${dmy(full)}: that day is cut off, tell the developer`)
+      const sales = { data: perDay.flatMap((r) => (r.data ?? []) as AppSale[]) }
       const rows = (data ?? []) as unknown as SlipRow[]
       const scanned = toBills(rows, from, to)
       const linkedSlip = new Set(rows.filter((r) => r.bill_id).map((r) => r.id))
